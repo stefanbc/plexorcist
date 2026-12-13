@@ -161,7 +161,7 @@ Plexorcist counts a video as deleted only after Plex confirms the deletion. Fail
 Before updating, the script shows the [changelog](CHANGELOG.md) entries between your version and the new one, with anything you need to do yourself listed first. It backs up the current version (`.backup-vX.Y.Z.tar.gz`) and never touches `plexorcist.ini`, logs or reports. It can also fix a cron job that still uses the old Python. To roll back, run `--update --version X.Y.Z`. Add `-y` to accept the defaults without prompts. Even then, it never edits your crontab on its own.
 
 > [!NOTE]
-> **Upgrading from 1.3.x:** the config template is now `plexorcist.example.ini`, and your own `plexorcist.ini` is no longer part of the download, so updates can't overwrite it. Run the script with the virtual environment's Python (`.venv/bin/python`). The updater offers to fix your cron job for you. The `pushbullet.py` and `configparser` packages are no longer needed.
+> **Upgrading from 1.3.x:** the config template is now `plexorcist.example.ini`, and your own `plexorcist.ini` is no longer part of the download, so updates can't overwrite it. Run the script with the virtual environment's Python (`.venv/bin/python`). The updater offers to fix your cron job for you. The `pushbullet.py` and `configparser` packages are no longer needed. The 1.3.x updater stops partway with `syntax error near unexpected token '}'` because it overwrites itself. Your files are already updated by then, so run `./plexorcist/plexorcist.sh --update` once more to finish.
 
 ## 📂 Files
 
