@@ -249,22 +249,27 @@ make_backup() {
 }
 
 # The 1.3.x updater unzipped each release next to the install as plexorcist-X.Y.Z and
-# could stop halfway, because it overwrote itself while running. List those folders,
-# skipping any that look used (a .venv, a log or a report), which someone may rely on.
+# could stop halfway, because it overwrote itself while running. List those folders.
+# Only an exact plexorcist-X.Y.Z name counts (not plexorcist-1.4.0-backup), and anything
+# that looks used is skipped: a .venv, a log, a report, a configured plexorcist.ini
+# (release templates hold a <placeholder> token) or a git checkout or worktree.
 leftover_folders() {
   local dir
-  for dir in "$(dirname "$INSTALL_DIR")"/plexorcist-[0-9]*.[0-9]*.[0-9]*; do
+  for dir in "$(dirname "$INSTALL_DIR")"/plexorcist-*; do
+    [[ "$(basename "$dir")" =~ ^plexorcist-[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     [[ -d "$dir" && -f "$dir/plexorcist.py" && "$dir" != "$INSTALL_DIR" ]] || continue
-    [[ -e "$dir/.venv" || -e "$dir/plexorcist.log" || -e "$dir/plexorcist_report.csv" ]] && continue
+    [[ -e "$dir/.venv" || -e "$dir/.git" || -e "$dir/plexorcist.log" || -e "$dir/plexorcist_report.csv" ]] && continue
+    token_is_set "$dir" && continue
     printf '%s\n' "$dir"
   done
   return 0
 }
 
-# An update that didn't finish: no working .venv, or files from older versions still there
+# An update that didn't finish: no working .venv, or files from older versions still
+# there. Leftover folders don't count: removing them is optional, and a user may keep them.
 unfinished_update() {
   ! "$INSTALL_DIR/.venv/bin/python" -c 'import requests, xmltodict' >/dev/null 2>&1 ||
-    [[ -e "$INSTALL_DIR/utils" || -e "$INSTALL_DIR/test_plexorcist.py" || -n "$(leftover_folders)" ]]
+    [[ -e "$INSTALL_DIR/utils" || -e "$INSTALL_DIR/test_plexorcist.py" ]]
 }
 
 remove_old_files() {
@@ -282,9 +287,10 @@ remove_old_files() {
   done <<<"$(leftover_folders)"
 }
 
+# token_is_set [folder]: does that install's plexorcist.ini hold a real token?
 token_is_set() {
-  [[ -f "$INSTALL_DIR/plexorcist.ini" ]] &&
-    grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*[^<[:space:]]' "$INSTALL_DIR/plexorcist.ini"
+  local ini="${1:-$INSTALL_DIR}/plexorcist.ini"
+  [[ -f "$ini" ]] && grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*[^<[:space:]]' "$ini"
 }
 
 run_plexorcist() {
