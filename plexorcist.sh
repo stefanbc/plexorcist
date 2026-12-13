@@ -248,9 +248,49 @@ make_backup() {
   done
 }
 
+# The 1.3.x updater unzipped each release next to the install as plexorcist-X.Y.Z and
+# could stop halfway, because it overwrote itself while running. List those folders.
+# Only an exact plexorcist-X.Y.Z name counts (not plexorcist-1.4.0-backup), and anything
+# that looks used is skipped: a .venv, a log, a report, a configured plexorcist.ini
+# (release templates hold a <placeholder> token) or a git checkout or worktree.
+leftover_folders() {
+  local dir
+  for dir in "$(dirname "$INSTALL_DIR")"/plexorcist-*; do
+    [[ "$(basename "$dir")" =~ ^plexorcist-[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    [[ -d "$dir" && -f "$dir/plexorcist.py" && "$dir" != "$INSTALL_DIR" ]] || continue
+    [[ -e "$dir/.venv" || -e "$dir/.git" || -e "$dir/plexorcist.log" || -e "$dir/plexorcist_report.csv" ]] && continue
+    token_is_set "$dir" && continue
+    printf '%s\n' "$dir"
+  done
+  return 0
+}
+
+# An update that didn't finish: no working .venv, or files from older versions still
+# there. Leftover folders don't count: removing them is optional, and a user may keep them.
+unfinished_update() {
+  ! "$INSTALL_DIR/.venv/bin/python" -c 'import requests, xmltodict' >/dev/null 2>&1 ||
+    [[ -e "$INSTALL_DIR/utils" || -e "$INSTALL_DIR/test_plexorcist.py" ]]
+}
+
+remove_old_files() {
+  local dir
+  # Files from older versions that no longer exist
+  rm -rf "$INSTALL_DIR/utils" "$INSTALL_DIR/test_plexorcist.py"
+  while IFS= read -r dir; do
+    [[ -n "$dir" ]] || continue
+    if ask "Remove $dir, left over from an earlier update?" y; then
+      rm -rf "$dir"
+      ok "Removed $dir"
+    else
+      note "Kept $dir"
+    fi
+  done <<<"$(leftover_folders)"
+}
+
+# token_is_set [folder]: does that install's plexorcist.ini hold a real token?
 token_is_set() {
-  [[ -f "$INSTALL_DIR/plexorcist.ini" ]] &&
-    grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*[^<[:space:]]' "$INSTALL_DIR/plexorcist.ini"
+  local ini="${1:-$INSTALL_DIR}/plexorcist.ini"
+  [[ -f "$ini" ]] && grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*[^<[:space:]]' "$ini"
 }
 
 run_plexorcist() {
@@ -361,7 +401,11 @@ cmd_check() {
     show_changelog "$installed" "$TARGET_VERSION"
     printf '\n  Update with: %s%s/plexorcist.sh --update%s\n\n' "$CYAN" "$INSTALL_DIR" "$RESET"
   else
-    printf '\n  %s✔ You are up to date.%s\n\n' "$GREEN" "$RESET"
+    printf '\n  %s✔ You are up to date.%s\n' "$GREEN" "$RESET"
+    if unfinished_update; then
+      warn "But the last update didn't finish. Complete it with: $INSTALL_DIR/plexorcist.sh --update"
+    fi
+    echo
   fi
 }
 
@@ -401,6 +445,13 @@ cmd_update() {
 
   if [[ "$installed" == "$TARGET_VERSION" ]]; then
     printf '\n  %s✔ You already have v%s.%s\n' "$GREEN" "$installed" "$RESET"
+    if unfinished_update; then
+      warn "But the last update didn't finish: dependencies or cleanup are missing."
+      ask "Finish it now? Nothing is downloaded, and your plexorcist.ini is untouched." y ||
+        die "Nothing was changed."
+      finish_update "Finished the update to v$installed!"
+      return
+    fi
     ask "Reinstall it anyway (repairs files and dependencies)?" n || { echo; exit 0; }
   elif version_gt "$installed" "$TARGET_VERSION"; then
     warn "v$TARGET_VERSION is older than your v$installed: this is a downgrade."
@@ -423,16 +474,19 @@ cmd_update() {
   backup="$INSTALL_DIR/.backup-v$installed.tar.gz"
   run_step "Backing up v$installed to $(basename "$backup")" make_backup "$backup"
   cp -R "$source"/. "$INSTALL_DIR/"
-  # Files from older versions that no longer exist
-  rm -rf "$INSTALL_DIR/utils" "$INSTALL_DIR/test_plexorcist.py"
   ok "Updated the files (your plexorcist.ini, logs and reports are untouched)"
-  run_step "Updating dependencies in .venv" install_deps
-  chmod +x "$INSTALL_DIR/plexorcist.py" "$INSTALL_DIR/plexorcist.sh"
-  [[ -f "$INSTALL_DIR/plexorcist.ini" ]] && chmod 600 "$INSTALL_DIR/plexorcist.ini"
-
-  offer_cron
   note "Something wrong? Restore the old version with: tar -xzf $backup -C $INSTALL_DIR"
-  finish "Updated from v$installed to v$TARGET_VERSION!"
+  finish_update "Updated from v$installed to v$TARGET_VERSION!"
+}
+
+# The part of an update that runs on the files already in place
+finish_update() {
+  run_step "Updating dependencies in .venv" install_deps
+  remove_old_files
+  chmod +x "$INSTALL_DIR/plexorcist.py" "$INSTALL_DIR/plexorcist.sh"
+  if [[ -f "$INSTALL_DIR/plexorcist.ini" ]]; then chmod 600 "$INSTALL_DIR/plexorcist.ini"; fi
+  offer_cron
+  finish "$1"
 }
 
 finish() {

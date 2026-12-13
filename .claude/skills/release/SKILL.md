@@ -12,12 +12,12 @@ Users get Plexorcist through `plexorcist.sh`. The installer asks the GitHub API 
 3. a `vX.Y.Z` tag on `main`
 4. a published (not draft, not prerelease) GitHub release for that tag If any of them is missing or wrong, users either don't get the update or get told about one that doesn't exist.
 
-Every release reaches real users, and the installer deletes nothing but the code it replaces. Still, a bad release is hard to take back once people have updated, so **stop and get the user's explicit go-ahead before each step that leaves this machine**: pushing the version bump, pushing the tag, and publishing the release. Show exactly what will happen each time.
+Every release reaches real users, and the installer deletes nothing but the code it replaces. Still, a bad release is hard to take back once people have updated, so **stop and get the user's explicit go-ahead before each step that leaves this machine**: opening the version-bump pull request, merging it, pushing the tag, and publishing the release. Show exactly what will happen each time.
 
 ## Conventions (from the existing history)
 
 - Tags are lightweight, named `vX.Y.Z`, on a commit on `main`.
-- Version bumps are their own commit on `main`, titled `Version bump` (or `Release vX.Y.Z`).
+- Version bumps are their own commit, titled `Version bump` (or `Release vX.Y.Z`), merged into `main` through a pull request. A ruleset on `main` refuses direct pushes, so don't push to `main`, and never try to get around the rule.
 - The GitHub release title is just the tag (`v1.4.0`).
 - Release notes use these sections, in this order, leaving out any that are empty:
   - `### Upgrading` for anything users must do by hand. Only include it when needed.
@@ -36,6 +36,8 @@ export GH_TOKEN=$(gh auth token --user <account-with-access>)
 ```
 
 Don't run `gh auth switch`. It changes the user's global setup.
+
+Merging a PR that changes `.github/workflows/` needs a token with the `workflow` scope. If `gh pr merge` refuses with "without `workflow` scope", and the PR is only behind `main`, have it updated first (`gh pr update-branch`, or `@dependabot rebase` for Dependabot PRs), then merge again. Otherwise ask the user to merge it in the browser.
 
 ## Steps
 
@@ -66,24 +68,41 @@ Present the proposed version with a one-line reason, plus the draft release note
 
 Write them in the format above. Put anything that needs action from upgrading users in `### Upgrading`, for example a renamed config file, a new required option, or a different way to run the script (`.venv/bin/python`). Missing that section is how upgrades break silently for cron users. Save the notes to a temp file (`$TMPDIR/plexorcist-vX.Y.Z-notes.md`), because `gh release create --notes-file` uses it later.
 
-### 4. Bump the version
+### 4. Bump the version through a pull request
 
-On an up-to-date `main` with a clean tree:
+Start from an up-to-date `main` with a clean tree, on a release branch:
 
 ```bash
 git switch main && git pull --ff-only
+git switch -c release-vX.Y.Z
 sed -i.bak -E 's/^__version__ = "[0-9]+\.[0-9]+\.[0-9]+"/__version__ = "X.Y.Z"/' plexorcist.py && rm plexorcist.py.bak
 git diff   # only the __version__ line should change
 ```
 
-In the same commit, change the changelog heading to `## [X.Y.Z] - <today's date, YYYY-MM-DD>` and make sure the entry matches the approved notes. If the README or `plexorcist.example.ini` mention the version or the upgrade (for example an "Upgrading from 1.3.x" note), update them too. Commit as `Version bump`, ending the message with the attribution trailer the session asks for. **Ask before pushing**, then push to `origin main`.
+In the same commit, change the changelog heading to `## [X.Y.Z] - <today's date, YYYY-MM-DD>` and make sure the entry matches the approved notes. If the README or `plexorcist.example.ini` mention the version or the upgrade (for example an "Upgrading from 1.3.x" note), update them too. Commit as `Version bump`, ending the message with the attribution trailer the session asks for.
+
+**Ask before opening the PR.** Then push the branch and open it, titled `Release vX.Y.Z`, with the release notes as the body and the attribution line the session asks for at the end:
+
+```bash
+git push -u origin release-vX.Y.Z
+gh pr create --repo stefanbc/plexorcist --base main --head release-vX.Y.Z --title "Release vX.Y.Z" --body-file <notes plus attribution>
+```
+
+Wait for its checks (`gh pr checks <number> --watch`). **Ask before merging**, then merge it with a merge commit and update your local `main`:
+
+```bash
+gh pr merge <number> --repo stefanbc/plexorcist --merge --delete-branch
+git switch main && git pull --ff-only
+```
+
+The release is tagged on that merge commit, which is the tip of `origin/main` at that point. If anything else was merged into `main` in the meantime, stop and look at what came in before going on.
 
 ### 5. Wait for CI, then run preflight
 
-CI (tests and pylint on Python 3.10–3.14, plus shellcheck) runs on the pushed commit. Wait for it to finish without polling in a tight loop, for example `gh run watch` on the newest run for that commit. Then run:
+CI (tests and pylint on Python 3.10–3.14, plus shellcheck) runs again on the merge commit on `main`. Wait for every run on that commit to finish without polling in a tight loop, for example `gh run watch` on each run for that commit. Preflight treats a run that's still going as not green. Then run the checks, with a Python that has the dependencies (for example the repo's `.venv`):
 
 ```bash
-bash .claude/skills/release/scripts/preflight.sh X.Y.Z
+PYTHON=.venv/bin/python bash .claude/skills/release/scripts/preflight.sh X.Y.Z
 ```
 
 It's read-only. It checks:
@@ -123,7 +142,19 @@ ls plexorcist/plexorcist.ini                                         # created f
 ./plexorcist/plexorcist.sh --check --version <previous X.Y.Z>       # optional: see the changelog users will see
 ```
 
-Run it without a terminal (`</dev/null`) so it takes the defaults. To preview the update experience an existing user gets, install the previous version with `--version <previous>` into another throwaway directory, then run `./plexorcist/plexorcist.sh --update -y` there.
+Run it without a terminal (`</dev/null`) so it takes the defaults.
+
+Then test an update the way existing users run it: with **the previous version's own `plexorcist.sh`**, not the new one. Users update with the script they already have, so a bug in an old updater only shows up this way. That's how the 1.3.x updater crash on 1.4.0 was found. In another throwaway directory, unzip the previous release's archive as `plexorcist/`, the way its installer laid it out, then run its updater:
+
+```bash
+D=$(mktemp -d) && cd "$D"
+curl -fsSL -o old.zip https://github.com/stefanbc/plexorcist/archive/refs/tags/v<previous>.zip
+unzip -qq old.zip && rm old.zip && mv plexorcist-<previous> plexorcist
+python3 -m venv shim                     # 1.3.x updaters run a bare `pip install`: keep it out of the system Python
+PATH="$D/shim/bin:$PATH" ./plexorcist/plexorcist.sh --update -y </dev/null   # 1.3.x: run `bash plexorcist/plexorcist.sh --update` from $D
+```
+
+Check that it finishes without errors, that `plexorcist.ini` survived, and that `.venv/bin/python plexorcist.py --version` prints the new version. If the old updater breaks, it can't be fixed after the fact. Tell the user, add the manual steps to the release notes (`gh release edit`), and make the next installer able to repair the result.
 
 Remove the throwaway directory afterwards.
 

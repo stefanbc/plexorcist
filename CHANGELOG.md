@@ -3,6 +3,13 @@
 All notable changes to Plexorcist. Versions follow [semantic versioning](https://semver.org/).
 `plexorcist.sh --update` shows the entries between your version and the new one, so keep the format: one `## [X.Y.Z] - YYYY-MM-DD` heading per release, newest first.
 
+## [1.4.1] - Unreleased
+
+### Fixes
+
+- `plexorcist.sh --update` finishes an update that stopped halfway, such as the one the 1.3.x updater leaves behind when it stops with `syntax error near unexpected token '}'`. It sets up `.venv`, removes files from older versions, offers to delete leftover `plexorcist-X.Y.Z` folders next to your install, and offers to fix your cron job. Your `plexorcist.ini` is untouched.
+- `plexorcist.sh --check` tells you when the last update didn't finish.
+
 ## [1.4.0] - 2026-12-13
 
 ### Upgrading
