@@ -229,6 +229,25 @@ install_deps() {
   "$INSTALL_DIR/.venv/bin/python" -m pip install -q -r "$INSTALL_DIR/requirements.txt"
 }
 
+# Back up the code only. The config (secrets), logs and reports are never touched by
+# an update, so they stay out of the archive, which is private to the user anyway.
+# Only the two newest backups are kept.
+# shellcheck disable=SC2329  # called through run_step
+make_backup() {
+  local backup="$1"
+  (
+    umask 077
+    tar -czf "$backup" -C "$INSTALL_DIR" \
+      --exclude ./.venv --exclude './.backup-*' --exclude ./plexorcist.ini \
+      --exclude './plexorcist.log*' --exclude ./plexorcist_report.csv .
+  )
+  chmod 600 "$backup"
+  # shellcheck disable=SC2012  # backup names are ours: no odd characters
+  ls -t "$INSTALL_DIR"/.backup-v*.tar.gz 2>/dev/null | tail -n +3 | while IFS= read -r old; do
+    rm -f "$old"
+  done
+}
+
 token_is_set() {
   [[ -f "$INSTALL_DIR/plexorcist.ini" ]] &&
     grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*[^<[:space:]]' "$INSTALL_DIR/plexorcist.ini"
@@ -402,8 +421,7 @@ cmd_update() {
   rm -f "$source/plexorcist.ini" "$source/plexorcist.log" "$source/plexorcist_report.csv"
 
   backup="$INSTALL_DIR/.backup-v$installed.tar.gz"
-  run_step "Backing up v$installed to $(basename "$backup")" \
-    tar -czf "$backup" -C "$INSTALL_DIR" --exclude .venv --exclude '.backup-*' .
+  run_step "Backing up v$installed to $(basename "$backup")" make_backup "$backup"
   cp -R "$source"/. "$INSTALL_DIR/"
   # Files from older versions that no longer exist
   rm -rf "$INSTALL_DIR/utils" "$INSTALL_DIR/test_plexorcist.py"
