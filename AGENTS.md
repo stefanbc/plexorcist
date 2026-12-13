@@ -43,7 +43,9 @@ This tool deletes files that can't be recovered. Any change that touches the del
 
 - **Secrets.** Every token, key or webhook goes through `register_secrets()` so `SecretRedactor` masks it in the logs. Never log a URL that can contain a secret without that. Config files are written with `write_private_file()` (atomic, 0600).
 - **Placeholders.** Values like `<your_plex_token_here>` count as unset. Use `is_set()`, not truthiness.
-- **Plex XML.** Parse it with `parse_container(response)`. It handles empty responses: elements may be missing, and with `force_list=True` every child is a list.
+- **Plex XML.** Parse it with `parse_container(response)`. It returns `None` for malformed XML, which callers must treat as a failure, never as an empty library. Elements may be missing, and with `force_list=True` every child is a list.
+- **HTTP.** Plex calls go through `Plexorcist.plex_request()`, which applies `verify_ssl`. Every other request (Pushbullet, IFTTT) keeps the default `verify=True`.
+- **Lists in the config** (`libraries`, `whitelist`) go through `parse_list()`, which is strict: a malformed value raises `ConfigError` instead of being guessed at.
 - **Logging.** Use the `plexorcist` logger (`LOGGER`), never the root logger or `print` (except in the `--config` wizard and `--version`). User-facing messages are configurable: add new ones to `DEFAULT_I18N` **and** `plexorcist.example.ini`.
 - **Exit codes.** `EXIT_OK` (0), `EXIT_ERRORS` (1), `EXIT_CONFIG` (2). Increment `self.errors` for anything that failed at runtime.
 - **New config options** need a fallback default in `load_config` (existing users' files won't have them), an entry in `plexorcist.example.ini`, a row in the README config table, and an entry in the `--config` wizard if it isn't in the example file.

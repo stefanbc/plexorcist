@@ -16,7 +16,7 @@ class TestUtils(unittest.TestCase):
     """Test class for Utils"""
 
     def setUp(self):
-        self.utils = utils.Utils(timeout=5, verify=False)
+        self.utils = utils.Utils(timeout=5)
         self.utils.session = MagicMock()
 
     def test_write_to_csv(self):
@@ -45,7 +45,7 @@ class TestUtils(unittest.TestCase):
         self.utils.session.request.return_value = mock_response
 
         result = self.utils.make_request(
-            url="http://example.com", method="delete", headers={"A": "b"}
+            url="http://example.com", method="delete", headers={"A": "b"}, verify=False
         )
 
         self.assertIs(result, mock_response)
@@ -57,6 +57,12 @@ class TestUtils(unittest.TestCase):
             timeout=5,
             verify=False,
         )
+
+    def test_make_request_verifies_tls_by_default(self):
+        """Certificates are checked unless a caller opts out"""
+
+        self.utils.make_request(url="https://api.pushbullet.com")
+        self.assertIs(self.utils.session.request.call_args.kwargs["verify"], True)
 
     def test_make_request_http_error(self):
         """An HTTP error status returns None"""

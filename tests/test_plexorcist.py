@@ -121,6 +121,54 @@ class TestConfig(PlexorcistTestCase):
         self.assertEqual(plexorcist.parse_list(""), [])
         self.assertEqual(plexorcist.parse_list(" , a ,"), ["a"])
 
+    def test_malformed_whitelist_is_rejected(self):
+        """An unclosed quote must not merge titles and drop their protection"""
+
+        for value in ['"Keep Me, Other', 'Keep Me, Ot"her', 'a, "b" c']:
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                plexorcist.parse_list(value, "whitelist")
+
+    def test_multiline_list(self):
+        """INI continuation lines separate entries"""
+
+        self.assertEqual(
+            plexorcist.parse_list("Keep Me,\nOther\nThird"), ["Keep Me", "Other", "Third"]
+        )
+
+    def test_multiline_whitelist_in_file(self):
+        """A whitelist spread over continuation lines loads"""
+
+        text = CONFIG.replace(
+            'whitelist = Keep Me, "Title, With Comma"', "whitelist = Keep Me\n    Other"
+        )
+        with open(self.config_path, "w", encoding="utf-8") as config_file:
+            config_file.write(text)
+        self.assertEqual(
+            plexorcist.load_config(self.config_path)["whitelist"], ["Keep Me", "Other"]
+        )
+
+    def test_parse_error_does_not_leak_secrets(self):
+        """Syntax errors report line numbers, not the line contents"""
+
+        with open(self.config_path, "w", encoding="utf-8") as config_file:
+            config_file.write("[plex]\nhostname = x\nSECRETTOKEN-without-equals\n")
+        with self.assertRaises(ConfigError) as ctx:
+            plexorcist.load_config(self.config_path)
+        self.assertNotIn("SECRETTOKEN", str(ctx.exception))
+        self.assertIsNone(ctx.exception.__cause__)
+        self.assertIn("line 3", str(ctx.exception))
+
+    def test_invalid_timeout_and_port(self):
+        """Non-positive timeouts and out-of-range ports are config errors"""
+
+        for old, new in [("port = 32400", "port = 32400\ntimeout = 0"),
+                         ("port = 32400", "port = 32400\ntimeout = -5"),
+                         ("port = 32400", "port = 70000")]:
+            with open(self.config_path, "w", encoding="utf-8") as config_file:
+                config_file.write(CONFIG.replace(old, new))
+            with self.subTest(new=new), self.assertRaises(ConfigError):
+                plexorcist.load_config(self.config_path)
+
     def test_is_set(self):
         """Placeholders and blanks count as not set"""
 
@@ -182,6 +230,14 @@ class TestLibraries(PlexorcistTestCase):
         self.assertEqual(instance.convert_to_library_ids(["Moviez", "TV Shows"]), [2])
         self.assertEqual(instance.errors, 1)
 
+    def test_get_available_libraries_bad_xml(self):
+        """A malformed response is logged and treated as no libraries"""
+
+        instance = self.make()
+        instance.util.make_request.return_value = response(b"<MediaContainer><oops")
+        with self.assertLogs("plexorcist", level="ERROR"):
+            self.assertEqual(instance.get_available_libraries(), [])
+
     def test_get_available_libraries_empty_server(self):
         """A server with no libraries returns an empty list"""
 
@@ -201,6 +257,24 @@ class TestFetchVideos(PlexorcistTestCase):
             b'<MediaContainer size="0"></MediaContainer>'
         )
         self.assertEqual(instance.fetch_videos(1), [])
+
+    def test_malformed_or_empty_xml(self):
+        """Bad XML is a failure (None), never an empty library"""
+
+        instance = self.make()
+        for body in (b"", b"not xml", b"<MediaContainer><Video"):
+            instance.util.make_request.return_value = response(body)
+            with self.subTest(body=body), self.assertLogs("plexorcist", level="ERROR"):
+                self.assertIsNone(instance.fetch_videos(1))
+
+    def test_plex_requests_use_verify_ssl(self):
+        """verify_ssl=false applies to Plex requests"""
+
+        instance = self.make()
+        instance.config["verify_ssl"] = False
+        instance.util.make_request.return_value = response(b"<MediaContainer/>")
+        instance.fetch_videos(1)
+        self.assertIs(instance.util.make_request.call_args.kwargs["verify"], False)
 
     def test_failed_request(self):
         """A failed request returns None"""
@@ -365,6 +439,15 @@ class TestDeletion(PlexorcistTestCase):
         self.instance.send_notification.assert_not_called()
         self.assertEqual(self.instance.errors, 1)
 
+    def test_report_failure_does_not_stop_notification(self):
+        """An unwritable report is logged; notifications still go out"""
+
+        self.instance.util.write_to_csv.side_effect = PermissionError("read-only")
+        self.instance.delete_videos([video(title="Gone")])
+
+        self.instance.send_notification.assert_called_once()
+        self.assertEqual(self.instance.errors, 1)
+
     def test_nothing_to_delete(self):
         """A zero row is still written, no notification is sent"""
 
@@ -401,6 +484,16 @@ class TestNotifications(PlexorcistTestCase):
         self.assertEqual(calls[1].kwargs["url"], plexorcist.PUSHBULLET_URL)
         self.assertEqual(calls[1].kwargs["headers"], {"Access-Token": "PBKEY"})
         self.assertEqual(calls[1].kwargs["json"]["type"], "note")
+
+    def test_notifications_always_verify_tls(self):
+        """verify_ssl=false for Plex never weakens Pushbullet or IFTTT"""
+
+        instance = self.make()
+        instance.config["verify_ssl"] = False
+        instance.send_notification(["Video"], 1.0)
+
+        for call in instance.util.make_request.call_args_list:
+            self.assertTrue(call.kwargs.get("verify", True))
 
     def test_placeholders_send_nothing(self):
         """Unset services are skipped without crashing"""
@@ -549,6 +642,54 @@ class TestConfigWizard(PlexorcistTestCase):
             ["[plex]", "port = 1", "", "[i18n]"], {"port": "2", "timeout": "9"}
         )
         self.assertEqual(merged, ["[plex]", "port = 2", "timeout = 9", "", "[i18n]"])
+
+    def test_skipping_everything_still_makes_file_private(self):
+        """Even with no changes the config ends up 0600"""
+
+        os.chmod(self.config_path, 0o644)
+        with patch("builtins.input", return_value=""), patch(
+            "getpass.getpass", return_value=""
+        ), patch("sys.stdout", new_callable=io.StringIO):
+            plexorcist.update_config_file(self.config_path)
+        self.assertEqual(stat.S_IMODE(os.stat(self.config_path).st_mode), 0o600)
+
+    def test_unparseable_config_is_reported_safely(self):
+        """A broken file exits with 2 instead of a traceback showing its lines"""
+
+        with open(self.config_path, "w", encoding="utf-8") as config_file:
+            config_file.write("[plex]\nSECRET-no-equals\n")
+        with patch("sys.stdout", new_callable=io.StringIO), self.assertLogs(
+            "plexorcist", level="ERROR"
+        ) as logs:
+            result = plexorcist.update_config_file(self.config_path)
+        self.assertEqual(result, plexorcist.EXIT_CONFIG)
+        self.assertNotIn("SECRET", "".join(logs.output))
+
+    def test_works_without_example_file(self):
+        """pip installs have no example file: the wizard still builds a full config"""
+
+        os.remove(self.config_path)
+        answers = {
+            "token": "TOK",
+            "libraries": "Movies",
+            "older_than": "1d",
+        }
+
+        def ask(prompt):
+            option = prompt.split("new ", 1)[1].split(" ", 1)[0]
+            return answers.get(option, "")
+
+        with patch.object(plexorcist, "EXAMPLE_CONFIG_PATH", os.path.join(self.tmp, "none.ini")), \
+                patch("builtins.input", side_effect=ask), \
+                patch("getpass.getpass", side_effect=ask), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(plexorcist.update_config_file(self.config_path), plexorcist.EXIT_OK)
+
+        config = plexorcist.load_config(self.config_path)
+        self.assertEqual(config["plex_token"], "TOK")
+        self.assertEqual(config["plex_libraries"], ["Movies"])
+        self.assertGreater(config["older_than"], 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.config_path).st_mode), 0o600)
 
     def test_eof_does_not_crash(self):
         """Running --config with no terminal exits cleanly"""

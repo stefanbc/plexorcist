@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import urllib.parse
+import xml.parsers.expat
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
@@ -37,6 +38,20 @@ PAGE_SIZE = 500
 SECRET_OPTIONS = ("token", "pushbullet_key", "ifttt_webhook")
 PLACEHOLDER = re.compile(r"^<.*>$")
 TIME_UNITS = {"w": "weeks", "d": "days", "h": "hours", "m": "minutes"}
+# Every [plex] option, in the order the --config wizard asks for them
+CONFIG_OPTIONS = (
+    "hostname",
+    "port",
+    "use_https",
+    "verify_ssl",
+    "timeout",
+    "token",
+    "libraries",
+    "ifttt_webhook",
+    "pushbullet_key",
+    "whitelist",
+    "older_than",
+)
 
 DEFAULT_I18N = {
     "whitelisted": "{} is whitelisted!",
@@ -60,11 +75,33 @@ def is_set(value):
     return bool(value and value.strip()) and not PLACEHOLDER.match(value.strip())
 
 
-def parse_list(value):
-    """Parse a comma-separated list; entries containing commas can be double-quoted"""
+def parse_list(value, option="list"):
+    """Parse a comma-separated list; entries containing commas can be double-quoted
 
-    row = next(csv.reader([value], skipinitialspace=True), [])
+    Line breaks (INI continuation lines) separate entries like commas. A malformed
+    value, such as an unclosed quote, raises ConfigError: guessing could drop
+    titles from the whitelist and get them deleted.
+    """
+
+    value = ",".join(value.splitlines())
+    if value.count('"') % 2:
+        raise ConfigError(f"{option} has an unclosed double quote: {value!r}")
+    try:
+        row = next(csv.reader([value], skipinitialspace=True, strict=True), [])
+    except csv.Error as err:
+        raise ConfigError(f"{option} is not a valid comma-separated list: {err}") from err
     return [item.strip() for item in row if item.strip()]
+
+
+def describe_parse_error(err):
+    """Describe a configparser error without echoing file contents (they hold secrets)"""
+
+    if isinstance(err, configparser.ParsingError):
+        lines = ", ".join(str(lineno) for lineno, _ in err.errors)
+        return f"syntax error on line {lines}"
+    lineno = getattr(err, "lineno", None)
+    where = f" on line {lineno}" if lineno else ""
+    return f"{type(err).__name__}{where}"
 
 
 def parse_older_than(value, now=None):
@@ -113,7 +150,9 @@ def load_config(config_path):
     try:
         parser.read(config_path, encoding="utf-8")
     except configparser.Error as err:
-        raise ConfigError(f"Cannot parse {config_path}: {err}") from err
+        raise ConfigError(
+            f"Cannot parse {config_path}: {describe_parse_error(err)}"
+        ) from None
 
     if not parser.has_section("plex"):
         raise ConfigError(f"{config_path} has no [plex] section")
@@ -132,6 +171,10 @@ def load_config(config_path):
         port = int(get("port", "32400"))
     except ValueError as err:
         raise ConfigError("port and timeout must be whole numbers") from err
+    if timeout < 1:
+        raise ConfigError("timeout must be at least 1 second")
+    if not 0 < port < 65536:
+        raise ConfigError("port must be between 1 and 65535")
 
     scheme = "https" if get_bool("use_https", False) else "http"
     i18n = dict(DEFAULT_I18N)
@@ -141,10 +184,10 @@ def load_config(config_path):
     return {
         "plex_base": f"{scheme}://{get('hostname', 'localhost')}:{port}",
         "plex_token": get("token"),
-        "plex_libraries": parse_list(get("libraries")),
+        "plex_libraries": parse_list(get("libraries"), "libraries"),
         "ifttt_webhook": get("ifttt_webhook"),
         "pushbullet_key": get("pushbullet_key"),
-        "whitelist": parse_list(get("whitelist")),
+        "whitelist": parse_list(get("whitelist"), "whitelist"),
         "older_than": parse_older_than(get("older_than", "0")),
         "verify_ssl": get_bool("verify_ssl", True),
         "timeout": timeout,
@@ -205,9 +248,18 @@ def register_secrets(config):
 
 
 def parse_container(response):
-    """Parse a Plex XML response into its MediaContainer dict (empty if it has none)"""
+    """Parse a Plex XML response into its MediaContainer dict
 
-    data = xmltodict.parse(response.content, force_list=True) or {}
+    Returns:
+        dict | None: The container ({} if it has no content), or None if the
+        response is not valid XML
+    """
+
+    try:
+        data = xmltodict.parse(response.content, force_list=True) or {}
+    except (xml.parsers.expat.ExpatError, ValueError) as err:
+        LOGGER.error("Plex sent a response that is not valid XML: %s", err)
+        return None
     containers = data.get("MediaContainer") or [None]
     return containers[0] if isinstance(containers[0], dict) else {}
 
@@ -232,9 +284,8 @@ class Plexorcist:
         self.config = load_config(self.config_path)
         register_secrets(self.config)
 
-        self.util = utils.Utils(
-            timeout=self.config["timeout"], verify=self.config["verify_ssl"]
-        )
+        self.util = utils.Utils(timeout=self.config["timeout"])
+        warn_if_readable_by_others(self.config_path)
 
     @property
     def i18n(self):
@@ -244,6 +295,15 @@ class Plexorcist:
 
     def _plex_headers(self, **extra):
         return {"X-Plex-Token": self.config["plex_token"], **extra}
+
+    def plex_request(self, path, **kwargs):
+        """Request a Plex API path; verify_ssl applies to Plex requests only"""
+
+        return self.util.make_request(
+            url=self.config["plex_base"] + path,
+            verify=self.config["verify_ssl"],
+            **kwargs,
+        )
 
     def banish(self):
         """The banishing method
@@ -296,15 +356,14 @@ class Plexorcist:
     def get_available_libraries(self):
         """Returns a list of available Plex libraries"""
 
-        response = self.util.make_request(
-            url=f'{self.config["plex_base"]}/library/sections',
-            headers=self._plex_headers(),
-        )
+        response = self.plex_request("/library/sections", headers=self._plex_headers())
 
-        if response is not None:
-            return parse_container(response).get("Directory", [])
+        container = parse_container(response) if response is not None else None
+        if container is None:
+            LOGGER.error("Could not read the list of libraries from Plex")
+            return []
 
-        return []
+        return container.get("Directory", [])
 
     def get_library_id_by_name(self, library_name, available_libraries):
         """Returns the library ID for the given library name"""
@@ -324,15 +383,14 @@ class Plexorcist:
             list | None: The videos, or None if a request failed
         """
 
-        url = (
-            f'{self.config["plex_base"]}/library/sections/{library_id}/allLeaves?'
-            + urllib.parse.urlencode({"viewCount>>": 0})
+        path = f"/library/sections/{library_id}/allLeaves?" + urllib.parse.urlencode(
+            {"viewCount>>": 0}
         )
         videos, seen, start = [], set(), 0
 
         while True:
-            response = self.util.make_request(
-                url=url,
+            response = self.plex_request(
+                path,
                 headers=self._plex_headers(
                     **{
                         "X-Plex-Container-Start": str(start),
@@ -344,6 +402,8 @@ class Plexorcist:
                 return None
 
             container = parse_container(response)
+            if container is None:
+                return None
             page = [
                 video
                 for video in container.get("Video", [])
@@ -423,10 +483,8 @@ class Plexorcist:
             bool: True if Plex confirmed the deletion
         """
 
-        response = self.util.make_request(
-            url=self.config["plex_base"] + video["@key"],
-            headers=self._plex_headers(),
-            method="delete",
+        response = self.plex_request(
+            video["@key"], headers=self._plex_headers(), method="delete"
         )
         return response is not None
 
@@ -467,11 +525,15 @@ class Plexorcist:
         else:
             LOGGER.info(self.i18n["no_videos"])
 
-        self.util.write_to_csv(
-            num_deleted=len(deleted_titles),
-            gb_reclaimed=reclaimed_gb,
-            csv_path=self.reports_file_path,
-        )
+        try:
+            self.util.write_to_csv(
+                num_deleted=len(deleted_titles),
+                gb_reclaimed=reclaimed_gb,
+                csv_path=self.reports_file_path,
+            )
+        except OSError as err:
+            LOGGER.error("Cannot write the report %s: %s", self.reports_file_path, err)
+            self.errors += 1
 
         if deleted_titles:
             self.send_notification(
@@ -520,8 +582,15 @@ def _validate_option(option, value):
             parse_older_than(value)
         except ConfigError as err:
             return str(err)
-    elif option in ("port", "timeout") and not value.isdigit():
-        return f"{option} must be a whole number"
+    elif option in ("port", "timeout") and not (value.isdigit() and int(value) > 0):
+        return f"{option} must be a whole number above 0"
+    elif option == "port" and int(value) > 65535:
+        return "port must be between 1 and 65535"
+    elif option in ("libraries", "whitelist"):
+        try:
+            parse_list(value, option)
+        except ConfigError as err:
+            return str(err)
     elif (
         option in ("use_https", "verify_ssl")
         and value.lower() not in configparser.ConfigParser.BOOLEAN_STATES
@@ -589,6 +658,48 @@ def _write_config_values(config_path, new_values):
     write_private_file(config_path, "\n".join(merge_config_lines(lines, new_values)) + "\n")
 
 
+def warn_if_readable_by_others(path):
+    """Warn when the config file (which holds secrets) is readable by other users"""
+
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return
+    if mode & 0o077:
+        LOGGER.warning(
+            "%s can be read by other users and contains secrets: run 'chmod 600 %s'",
+            path,
+            path,
+        )
+
+
+def _read_config_for_wizard(config_path):
+    """Create the config if needed and return the [plex] options to ask for
+
+    Raises:
+        ConfigError: If the existing file cannot be parsed
+    """
+
+    if not os.path.isfile(config_path):
+        if os.path.isfile(EXAMPLE_CONFIG_PATH):
+            shutil.copyfile(EXAMPLE_CONFIG_PATH, config_path)
+        else:
+            # Installed without the example (e.g. with pip): start from a bare section
+            write_private_file(config_path, "[plex]\n")
+    os.chmod(config_path, 0o600)
+
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(config_path, encoding="utf-8")
+    except configparser.Error as err:
+        raise ConfigError(
+            f"Cannot parse {config_path}: {describe_parse_error(err)}"
+        ) from None
+
+    options = parser.options("plex") if parser.has_section("plex") else []
+    return options + [option for option in CONFIG_OPTIONS if option not in options]
+
+
 def update_config_file(config_path=DEFAULT_CONFIG_PATH):
     """Update the config file via user prompt
 
@@ -602,18 +713,11 @@ def update_config_file(config_path=DEFAULT_CONFIG_PATH):
         + "configuration file with new values!\n"
     )
 
-    if not os.path.isfile(config_path):
-        if not os.path.isfile(EXAMPLE_CONFIG_PATH):
-            LOGGER.error("Neither %s nor %s exist", config_path, EXAMPLE_CONFIG_PATH)
-            return EXIT_CONFIG
-        shutil.copyfile(EXAMPLE_CONFIG_PATH, config_path)
-
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read(config_path, encoding="utf-8")
-    options = parser.options("plex") if parser.has_section("plex") else []
-    for option in ("use_https", "verify_ssl", "timeout"):
-        if option not in options:
-            options.append(option)
+    try:
+        options = _read_config_for_wizard(config_path)
+    except (ConfigError, OSError) as err:
+        LOGGER.error(err)
+        return EXIT_CONFIG
 
     new_values = {}
     try:

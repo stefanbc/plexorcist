@@ -13,18 +13,16 @@ LOGGER = logging.getLogger("plexorcist")
 class Utils:
     """Utilities class"""
 
-    def __init__(self, timeout=30, verify=True):
+    def __init__(self, timeout=30):
         """Init method for the utilities class
 
         Args:
             timeout (int): Seconds to wait for each HTTP request
-            verify (bool): Whether to verify TLS certificates
         """
 
         # Get the current date time
         self.current_datetime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.timeout = timeout
-        self.verify = verify
 
         # Reuse one connection pool for every request in a run
         self.session = requests.Session()
@@ -52,8 +50,12 @@ class Utils:
 
         LOGGER.info("Report file has been updated with new values!")
 
-    def make_request(self, url, method="get", headers=None, json=None):
+    def make_request(  # pylint: disable=too-many-arguments
+        self, url, method="get", headers=None, json=None, *, verify=True
+    ):
         """Make an HTTP request
+
+        TLS certificates are verified unless verify=False is passed explicitly.
 
         Returns:
             requests.Response | None: The response, or None if the request failed
@@ -66,7 +68,7 @@ class Utils:
                 headers=headers,
                 json=json,
                 timeout=self.timeout,
-                verify=self.verify,
+                verify=verify,
             )
             response.raise_for_status()
             return response
