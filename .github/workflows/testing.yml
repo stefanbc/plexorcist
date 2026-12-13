@@ -27,8 +27,15 @@ jobs:
           coverage run -m unittest discover
           coverage report
           coverage xml
+          coverage lcov -o reports/lcov.info
       - name: Upload coverage to Codecov
         if: matrix.python-version == '3.13'
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Upload coverage to Qlty
+        if: matrix.python-version == '3.13'
+        uses: qltysh/qlty-action/coverage@v2
+        with:
+          token: ${{ secrets.QLTY_COVERAGE_TOKEN }}
+          files: reports/lcov.info

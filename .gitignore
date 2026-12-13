@@ -9,6 +9,7 @@ dist/
 # Tests
 .coverage
 coverage.xml
+reports/
 
 # Plexorcist files (plexorcist.ini holds your secrets: copy it from plexorcist.example.ini)
 plexorcist.ini
