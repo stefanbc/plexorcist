@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plexorcist"
+dynamic = ["version"]
+description = "Automatically delete watched movies and episodes from Plex Media Server libraries"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "stefanbc" }]
+dependencies = ["requests>=2.32.0", "xmltodict>=0.13.0"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.urls]
+Homepage = "https://github.com/stefanbc/plexorcist"
+Documentation = "https://github.com/stefanbc/plexorcist/wiki"
+Issues = "https://github.com/stefanbc/plexorcist/issues"
+
+[project.scripts]
+plexorcist = "plexorcist:main"
+
+[tool.setuptools]
+py-modules = ["plexorcist"]
+packages = ["plexorcist_utils"]
+
+[tool.setuptools.dynamic]
+version = { attr = "plexorcist.__version__" }
+
+[tool.pylint.main]
+fail-under = 10
+
+[tool.coverage.run]
+source = ["plexorcist", "plexorcist_utils"]

@@ -1,10 +1,16 @@
 # Random
 .vscode
 __pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
 
 # Tests
 .coverage
+coverage.xml
 
-# Plexorcist files
-plexorcist.log
+# Plexorcist files (plexorcist.ini holds your secrets: copy it from plexorcist.example.ini)
+plexorcist.ini
+plexorcist.log*
 plexorcist_report.csv

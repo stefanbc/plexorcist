@@ -20,11 +20,20 @@ Pull requests are the best way to propose changes to the codebase (we use [Githu
 5. Make sure your code lints.
 6. Issue that pull request!
 
-## Any contributions you make will be under the MIT Software License
-In short, when you submit code changes, your submissions are understood to be under the same [MIT License](http://choosealicense.com/licenses/mit/) that covers the project. Feel free to contact the maintainers if that's a concern.
+### Running the checks locally
 
-## Report bugs using Github's [issues](https://github.com/stefanbc/Plexorcist/issues)
-We use GitHub issues to track public bugs. Report a bug by [opening a new issue](); it's that easy!
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt pylint coverage
+python -m unittest discover          # tests (they never touch your real plexorcist.ini)
+pylint $(git ls-files '*.py')        # must stay at 10.00/10
+```
+
+## Any contributions you make will be under the Apache License 2.0
+In short, when you submit code changes, your submissions are understood to be under the same [Apache License 2.0](LICENSE) that covers the project. Feel free to contact the maintainers if that's a concern.
+
+## Report bugs using Github's [issues](https://github.com/stefanbc/plexorcist/issues)
+We use GitHub issues to track public bugs. Report a bug by [opening a new issue](https://github.com/stefanbc/plexorcist/issues/new/choose); it's that easy!
 
 ## Write bug reports with detail, background, and sample code
 [This is an example](http://stackoverflow.com/q/12488905/180626), and I think it's not a bad model. Here's [another example from Craig Hockenberry](http://www.openradar.me/11905408), an app developer whom I greatly respect.
@@ -47,7 +56,7 @@ I'm again borrowing these from [Facebook's Guidelines](https://github.com/facebo
 * 4 spaces for indentation rather than tabs
 
 ## License
-By contributing, you agree that your contributions will be licensed under its MIT License.
+By contributing, you agree that your contributions will be licensed under its Apache License 2.0.
 
 ## References
 This document was adapted from the open-source contribution guidelines for [Facebook's Draft](https://github.com/facebook/draft-js/blob/a9316a723f9e918afde44dea68b5f9f39b7d9b00/CONTRIBUTING.md)
