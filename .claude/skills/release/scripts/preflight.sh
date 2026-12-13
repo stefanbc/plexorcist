@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# ok/bad/info always succeed, so "A && ok || bad" is a safe if-then-else here.
+# shellcheck disable=SC2015
 # Read-only release checks for Plexorcist. Changes nothing, pushes nothing.
 # Usage: preflight.sh <new-version>      e.g. preflight.sh 1.4.0
 # Exit 0 when every check passes; otherwise prints each failure and exits 1.
@@ -7,7 +9,7 @@ set -uo pipefail
 
 NEW="${1:-}"
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Not inside a git repository"; exit 1; }
-cd "$ROOT"
+cd "$ROOT" || exit 1
 
 FAILURES=0
 ok()   { echo "  ok    $1"; }
@@ -33,6 +35,14 @@ LAST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -1)
 info "last tag is ${LAST_TAG:-none}, releasing $NEW"
 [[ "$CURRENT" == "$NEW" ]] && ok "plexorcist.py __version__ is $NEW" \
   || bad "plexorcist.py __version__ is $CURRENT, not $NEW (bump it before tagging)"
+CHANGELOG_LINE=$(grep -m1 -E "^## \[$NEW\]" CHANGELOG.md 2>/dev/null || true)
+if [[ "$CHANGELOG_LINE" =~ ^##\ \[$NEW\]\ -\ [0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  ok "CHANGELOG.md has a dated entry for $NEW"
+elif [[ -n "$CHANGELOG_LINE" ]]; then
+  bad "CHANGELOG.md entry for $NEW is not dated: '$CHANGELOG_LINE' (use '## [$NEW] - YYYY-MM-DD')"
+else
+  bad "CHANGELOG.md has no '## [$NEW] - YYYY-MM-DD' entry (the updater shows it to users)"
+fi
 if git rev-parse -q --verify "refs/tags/v$NEW" >/dev/null; then
   bad "tag v$NEW already exists"
 else
@@ -47,7 +57,7 @@ fi
 
 echo "Release archive (what the installer downloads)"
 FILES=$(git ls-files)
-for required in plexorcist.py plexorcist.sh requirements.txt plexorcist.example.ini plexorcist_utils/utils.py; do
+for required in plexorcist.py plexorcist.sh requirements.txt plexorcist.example.ini CHANGELOG.md plexorcist_utils/utils.py; do
   grep -qx "$required" <<<"$FILES" && ok "contains $required" || bad "missing $required"
 done
 grep -qx "plexorcist.ini" <<<"$FILES" && bad "plexorcist.ini is tracked: updates would overwrite users' configs" || ok "plexorcist.ini not tracked"
@@ -56,11 +66,11 @@ echo "Checks"
 PY=${PYTHON:-python3}
 [[ -z "${PYTHON:-}" && -x .venv/bin/python ]] && PY=.venv/bin/python
 if "$PY" -c "import requests, xmltodict" 2>/dev/null; then
-  "$PY" -m unittest discover -q >${TMPDIR:-/tmp}/plexorcist-preflight-tests.log 2>&1 \
+  "$PY" -m unittest discover -q >"${TMPDIR:-/tmp}"/plexorcist-preflight-tests.log 2>&1 \
     && ok "unit tests pass" || bad "unit tests fail (see ${TMPDIR:-/tmp}/plexorcist-preflight-tests.log)"
   if "$PY" -m pylint --version >/dev/null 2>&1; then
     # shellcheck disable=SC2046
-    "$PY" -m pylint $(git ls-files '*.py') >${TMPDIR:-/tmp}/plexorcist-preflight-pylint.log 2>&1 \
+    "$PY" -m pylint $(git ls-files '*.py') >"${TMPDIR:-/tmp}"/plexorcist-preflight-pylint.log 2>&1 \
       && ok "pylint 10.00/10" || bad "pylint below 10 (see ${TMPDIR:-/tmp}/plexorcist-preflight-pylint.log)"
   else
     info "pylint not installed for $PY, skipped (CI still enforces it)"

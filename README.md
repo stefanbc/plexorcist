@@ -36,7 +36,7 @@ Plexorcist automatically deletes watched movies and episodes from your Plex Medi
 
 ## 🚀 Quick start
 
-**1. Install.** This downloads the latest release into `./plexorcist` and sets up a virtual environment:
+**1. Install.** This downloads the latest release into `./plexorcist`, sets up a virtual environment, and walks you through configuration, a dry run and scheduling:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/stefanbc/plexorcist/main/plexorcist.sh | bash
@@ -150,15 +150,16 @@ Plexorcist counts a video as deleted only after Plex confirms the deletion. Fail
 
 ## 🔄 Updating
 
-From the folder that contains `plexorcist/`:
-
 ```bash
-./plexorcist/plexorcist.sh --check    # is there a new version?
-./plexorcist/plexorcist.sh --update   # update the code; plexorcist.ini, logs and reports are kept
+./plexorcist/plexorcist.sh            # interactive menu: update or check
+./plexorcist/plexorcist.sh --check    # is there a new version, and what's in it?
+./plexorcist/plexorcist.sh --update   # show what changed, then update
 ```
 
+Before updating, the script shows the [changelog](CHANGELOG.md) entries between your version and the new one, with anything you need to do yourself listed first. It backs up the current version (`.backup-vX.Y.Z.tar.gz`) and never touches `plexorcist.ini`, logs or reports. It can also fix a cron job that still uses the old Python. To roll back, run `--update --version X.Y.Z`. Add `-y` to accept the defaults without prompts. Even then, it never edits your crontab on its own.
+
 > [!NOTE]
-> **Upgrading from 1.3.x:** the config template is now `plexorcist.example.ini`, and your own `plexorcist.ini` is no longer part of the download, so updates can't overwrite it. Run the script with the virtual environment's Python (`.venv/bin/python`), or install `requirements.txt` into the Python you already use. The `pushbullet.py` and `configparser` packages are no longer needed.
+> **Upgrading from 1.3.x:** the config template is now `plexorcist.example.ini`, and your own `plexorcist.ini` is no longer part of the download, so updates can't overwrite it. Run the script with the virtual environment's Python (`.venv/bin/python`). The updater offers to fix your cron job for you. The `pushbullet.py` and `configparser` packages are no longer needed.
 
 ## 📂 Files
 
@@ -167,6 +168,7 @@ From the folder that contains `plexorcist/`:
 | `plexorcist.ini` | Your configuration (never committed, never overwritten by updates) |
 | `plexorcist.log` | Rotating log (1 MB × 3 files) |
 | `plexorcist_report.csv` | One row per library per run: timestamp, videos removed, GB reclaimed |
+| `.backup-vX.Y.Z.tar.gz` | The code from before your last update, for rolling back by hand |
 
 ## 🤝 Contributing
 

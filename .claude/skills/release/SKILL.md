@@ -5,7 +5,12 @@ description: Cut a new Plexorcist release end to end - pick the version, bump __
 
 # Releasing Plexorcist
 
-Users get Plexorcist through `plexorcist.sh`. The installer asks the GitHub API for the **latest release**, downloads `archive/refs/tags/vX.Y.Z.zip`, and `--check` compares that tag with `__version__` in `plexorcist.py`. So a release has three parts that must agree: the `__version__` string, a `vX.Y.Z` tag on `main`, and a published (not draft, not prerelease) GitHub release for that tag. If any of them is missing or wrong, users either don't get the update or get told about one that doesn't exist.
+Users get Plexorcist through `plexorcist.sh`. The installer asks the GitHub API for the **latest release** and downloads `archive/refs/tags/vX.Y.Z.zip`. `--check` compares that tag with `__version__` in `plexorcist.py`, and `--check` and `--update` show users the entries of `CHANGELOG.md` *at that tag* that are newer than their version. So a release has four parts that must agree:
+
+1. the `__version__` string
+2. a dated `## [X.Y.Z] - YYYY-MM-DD` entry in `CHANGELOG.md`
+3. a `vX.Y.Z` tag on `main`
+4. a published (not draft, not prerelease) GitHub release for that tag If any of them is missing or wrong, users either don't get the update or get told about one that doesn't exist.
 
 Every release reaches real users, and the installer deletes nothing but the code it replaces. Still, a bad release is hard to take back once people have updated, so **stop and get the user's explicit go-ahead before each step that leaves this machine**: pushing the version bump, pushing the tag, and publishing the release. Show exactly what will happen each time.
 
@@ -55,7 +60,9 @@ Follow semantic versioning from the user's point of view:
 
 Present the proposed version with a one-line reason, plus the draft release notes (step 3), and let the user confirm or change both. The user decides the number.
 
-### 3. Draft the release notes
+### 3. Draft the release notes and the changelog entry
+
+`CHANGELOG.md` usually already has a `## [X.Y.Z] - Unreleased` entry that contributors filled in. Start from it, add anything user-facing from step 1 that's missing, and drop anything that isn't user-facing. If there's no entry yet, write one. The changelog entry and the GitHub release notes have the same content. The format matters because the installer parses it: one `## [X.Y.Z] - YYYY-MM-DD` heading per release, newest first, with `###` section headings and `- ` bullets.
 
 Write them in the format above. Put anything that needs action from upgrading users in `### Upgrading`, for example a renamed config file, a new required option, or a different way to run the script (`.venv/bin/python`). Missing that section is how upgrades break silently for cron users. Save the notes to a temp file (`$TMPDIR/plexorcist-vX.Y.Z-notes.md`), because `gh release create --notes-file` uses it later.
 
@@ -69,7 +76,7 @@ sed -i.bak -E 's/^__version__ = "[0-9]+\.[0-9]+\.[0-9]+"/__version__ = "X.Y.Z"/'
 git diff   # only the __version__ line should change
 ```
 
-If the README or `plexorcist.example.ini` mention the version or the upgrade (for example an "Upgrading from 1.3.x" note), update them in the same commit. Commit as `Version bump`, ending the message with the attribution trailer the session asks for. **Ask before pushing**, then push to `origin main`.
+In the same commit, change the changelog heading to `## [X.Y.Z] - <today's date, YYYY-MM-DD>` and make sure the entry matches the approved notes. If the README or `plexorcist.example.ini` mention the version or the upgrade (for example an "Upgrading from 1.3.x" note), update them too. Commit as `Version bump`, ending the message with the attribution trailer the session asks for. **Ask before pushing**, then push to `origin main`.
 
 ### 5. Wait for CI, then run preflight
 
@@ -81,7 +88,7 @@ bash .claude/skills/release/scripts/preflight.sh X.Y.Z
 
 It's read-only. It checks:
 - the branch and sync state
-- that `__version__` matches and the tag is free and newer than the last one
+- that `__version__` matches, `CHANGELOG.md` has a dated entry for the version, and the tag is free and newer than the last one
 - that the files the installer needs are tracked, and `plexorcist.ini` is **not** (otherwise updates would overwrite users' configs)
 - the unit tests, pylint and the installer's syntax
 - CI on `origin/main`
@@ -113,7 +120,10 @@ Both must show `vX.Y.Z`. Then do a real install in a throwaway directory. This p
 cd "$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/stefanbc/plexorcist/main/plexorcist.sh | bash
 ./plexorcist/.venv/bin/python plexorcist/plexorcist.py --version   # prints X.Y.Z
 ls plexorcist/plexorcist.ini                                         # created from the example
+./plexorcist/plexorcist.sh --check --version <previous X.Y.Z>       # optional: see the changelog users will see
 ```
+
+Run it without a terminal (`</dev/null`) so it takes the defaults. To preview the update experience an existing user gets, install the previous version with `--version <previous>` into another throwaway directory, then run `./plexorcist/plexorcist.sh --update -y` there.
 
 Remove the throwaway directory afterwards.
 
