@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Main Plexorcist execution file!"""
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 import argparse
 import configparser
