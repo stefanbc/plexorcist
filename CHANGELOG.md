@@ -3,7 +3,7 @@
 All notable changes to Plexorcist. Versions follow [semantic versioning](https://semver.org/).
 `plexorcist.sh --update` shows the entries between your version and the new one, so keep the format: one `## [X.Y.Z] - YYYY-MM-DD` heading per release, newest first.
 
-## [1.4.0] - Unreleased
+## [1.4.0] - 2026-12-13
 
 ### Upgrading
 
