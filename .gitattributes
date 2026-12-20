@@ -1,0 +1,2 @@
+# The installer runs on Linux: keep shell scripts LF even when committed from Windows
+*.sh text eol=lf

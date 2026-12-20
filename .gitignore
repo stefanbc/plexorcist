@@ -11,7 +11,9 @@ dist/
 coverage.xml
 reports/
 
-# Plexorcist files (plexorcist.ini holds your secrets: copy it from plexorcist.example.ini)
+# Your settings (they hold secrets: start from config.example.yaml), log and report
+config.yaml
 plexorcist.ini
 plexorcist.log*
+report.csv
 plexorcist_report.csv

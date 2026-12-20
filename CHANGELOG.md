@@ -3,6 +3,39 @@
 All notable changes to Plexorcist. Versions follow [semantic versioning](https://semver.org/).
 `plexorcist.sh --update` shows the entries between your version and the new one, so keep the format: one `## [X.Y.Z] - YYYY-MM-DD` heading per release, newest first.
 
+## [2.0.0] - Unreleased
+
+### Upgrading
+
+- Settings now live in `config.yaml` instead of `plexorcist.ini`. Your `plexorcist.ini` is converted automatically on the next run, or when you finish this update with `./plexorcist/plexorcist.sh --update`. The old file is kept but no longer read: delete it once you've checked `config.yaml`. Your cron job needs no change.
+- The report is now `report.csv`, with one row per run instead of one per library. Your `plexorcist_report.csv` is renamed on the next run, history included.
+- The config is stricter. A misspelled setting, a setting written twice, or a list written on one line now stops the run with exit code `2` and says what to fix. Lists take one `- entry` per line. YAML tags such as `!!int` are not accepted: write plain values.
+- `xmltodict` is no longer needed. The dependencies are `requests` and `PyYAML`, and the updater installs them.
+- The `ifttt_error` message no longer exists: when no notification service is set, nothing is logged.
+
+### Features
+
+- Emby support. Choose `provider: plex` or `provider: emby`; both servers' settings can stay in the file.
+- The setup wizard is rewritten. It tests the connection as you go, lists your server's libraries (and Emby users) to pick from, explains each setting, and shows a summary before saving. Pressing Enter keeps the current value, and Ctrl+C saves nothing.
+- The installer starts the wizard on a new install, then checks the connection before offering a dry run and a schedule.
+- `--check` tests the settings and the connection and lists the libraries that would be cleaned, without deleting anything.
+- Running `plexorcist.py` in a terminal before it is set up starts the wizard instead of failing.
+
+### Improvements
+
+- One notification per run, listing every library's deletions, instead of one per library.
+- Server addresses are a single `url`, which also supports reverse proxies with a path, such as `https://example.com/emby`.
+- Requests to the media server never follow redirects, which would forward your token. Reads are retried when the server is briefly unavailable; deletions never are.
+- A wrong token now says so (`check the token or API key`), and an unknown library or user lists the ones the server has.
+- Messages in `messages` are checked when the config loads, so a bad placeholder can't crash a run after videos were deleted.
+- The IFTTT webhook must be an `https://` URL, because it carries your key.
+- Plex is read as JSON, which is smaller and faster than XML.
+
+### Fixes
+
+- A library name that matches two libraries is skipped with an error instead of using the first one.
+- Whitelist matching handles accented and special characters correctly (`Straße` matches `STRASSE`).
+
 ## [1.4.1] - 2026-12-13
 
 ### Fixes

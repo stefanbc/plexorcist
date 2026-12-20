@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "plexorcist"
 dynamic = ["version"]
-description = "Automatically delete watched movies and episodes from Plex Media Server libraries"
+description = "Automatically delete watched movies and episodes from Plex and Emby libraries"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [{ name = "stefanbc" }]
-dependencies = ["requests>=2.32.0", "xmltodict>=0.13.0"]
+dependencies = ["requests>=2.32.4", "PyYAML>=6.0"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
@@ -27,7 +27,7 @@ plexorcist = "plexorcist:main"
 
 [tool.setuptools]
 py-modules = ["plexorcist"]
-packages = ["plexorcist_utils"]
+packages = ["exorcist", "exorcist.providers"]
 
 [tool.setuptools.dynamic]
 version = { attr = "plexorcist.__version__" }
@@ -36,4 +36,4 @@ version = { attr = "plexorcist.__version__" }
 fail-under = 10
 
 [tool.coverage.run]
-source = ["plexorcist", "plexorcist_utils"]
+source = ["plexorcist", "exorcist"]

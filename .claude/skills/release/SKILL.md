@@ -79,7 +79,7 @@ sed -i.bak -E 's/^__version__ = "[0-9]+\.[0-9]+\.[0-9]+"/__version__ = "X.Y.Z"/'
 git diff   # only the __version__ line should change
 ```
 
-In the same commit, change the changelog heading to `## [X.Y.Z] - <today's date, YYYY-MM-DD>` and make sure the entry matches the approved notes. If the README or `plexorcist.example.ini` mention the version or the upgrade (for example an "Upgrading from 1.3.x" note), update them too. Commit as `Version bump`, ending the message with the attribution trailer the session asks for.
+In the same commit, change the changelog heading to `## [X.Y.Z] - <today's date, YYYY-MM-DD>` and make sure the entry matches the approved notes. If the README or `config.example.yaml` mention the version or the upgrade (for example an "Upgrading from 1.3.x" note), update them too. Commit as `Version bump`, ending the message with the attribution trailer the session asks for.
 
 **Ask before opening the PR.** Then push the branch and open it, titled `Release vX.Y.Z`, with the release notes as the body and the attribution line the session asks for at the end:
 
@@ -108,7 +108,7 @@ PYTHON=.venv/bin/python bash .claude/skills/release/scripts/preflight.sh X.Y.Z
 It's read-only. It checks:
 - the branch and sync state
 - that `__version__` matches, `CHANGELOG.md` has a dated entry for the version, and the tag is free and newer than the last one
-- that the files the installer needs are tracked, and `plexorcist.ini` is **not** (otherwise updates would overwrite users' configs)
+- that the files the installer needs are tracked, and neither `config.yaml` nor `plexorcist.ini` is (otherwise updates would overwrite users' configs)
 - the unit tests, pylint and the installer's syntax
 - CI on `origin/main`
 
@@ -138,7 +138,7 @@ Both must show `vX.Y.Z`. Then do a real install in a throwaway directory. This p
 ```bash
 cd "$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/stefanbc/plexorcist/main/plexorcist.sh | bash
 ./plexorcist/.venv/bin/python plexorcist/plexorcist.py --version   # prints X.Y.Z
-ls plexorcist/plexorcist.ini                                         # created from the example
+ls plexorcist/config.yaml                                            # created from the example
 ./plexorcist/plexorcist.sh --check --version <previous X.Y.Z>       # optional: see the changelog users will see
 ```
 
@@ -154,7 +154,7 @@ python3 -m venv shim                     # 1.3.x updaters run a bare `pip instal
 PATH="$D/shim/bin:$PATH" ./plexorcist/plexorcist.sh --update -y </dev/null   # 1.3.x: run `bash plexorcist/plexorcist.sh --update` from $D
 ```
 
-Check that it finishes without errors, that `plexorcist.ini` survived, and that `.venv/bin/python plexorcist.py --version` prints the new version. If the old updater breaks, it can't be fixed after the fact. Tell the user, add the manual steps to the release notes (`gh release edit`), and make the next installer able to repair the result.
+Check that it finishes without errors, that the user's settings survived (a 1.x `plexorcist.ini` is converted to `config.yaml` on the first run, and the INI file is kept), and that `.venv/bin/python plexorcist.py --version` prints the new version. If the old updater breaks, it can't be fixed after the fact. Tell the user, add the manual steps to the release notes (`gh release edit`), and make the next installer able to repair the result.
 
 Remove the throwaway directory afterwards.
 

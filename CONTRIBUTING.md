@@ -25,7 +25,7 @@ Pull requests are the best way to propose changes to the codebase (we use [Githu
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt pylint coverage
-python -m unittest discover          # tests (they never touch your real plexorcist.ini)
+python -m unittest discover          # tests (they never touch your real config.yaml)
 pylint $(git ls-files '*.py')        # must stay at 10.00/10
 ```
 
