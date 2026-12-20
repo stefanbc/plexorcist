@@ -193,6 +193,23 @@ class TestBanish(EngineTestCase):
         self.assertEqual(self.make(provider).run(), EXIT_ERRORS)
         self.assertEqual(provider.deleted, [])
 
+    def test_server_failures(self):
+        """If the library list can't be read, nothing is fetched and the run fails"""
+
+        provider = FakeProvider(items={"1": [item("a")]})
+        provider.libraries = None
+        with self.assertLogs("plexorcist", level="ERROR"):
+            self.assertEqual(self.make(provider).run(), EXIT_ERRORS)
+        self.assertEqual(provider.deleted, [])
+        with self.assertLogs("plexorcist", level="ERROR"):
+            self.assertEqual(self.make(provider).check(), EXIT_ERRORS)
+
+    def test_check_without_settings(self):
+        """--check reports missing settings as a config problem"""
+
+        with self.assertLogs("plexorcist", level="ERROR"):
+            self.assertEqual(self.make(libraries=()).check(), EXIT_CONFIG)
+
     def test_check(self):
         """--check connects and resolves libraries, and deletes nothing"""
 

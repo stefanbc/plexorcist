@@ -4,9 +4,11 @@ import os
 import stat
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 from exorcist import ConfigError, ConfigNotFoundError
 from exorcist import config as cfg
+from exorcist.legacy import parse_list, read_legacy_ini
 from exorcist.providers import PROVIDERS
 from tests.helpers import CONFIG, POSIX_ONLY, TempDirTestCase, make_config
 
@@ -156,6 +158,15 @@ class TestInvalidConfig(unittest.TestCase):
         self.assertNotIn("SECRET", str(error))
         self.assertIsNone(error.__cause__)
 
+    def test_values_of_the_wrong_kind(self):
+        """Lists where text belongs, and keys that aren't text, are rejected"""
+
+        self.assert_invalid(CONFIG + "timeout: [30]\n", "timeout must be a single value")
+        self.assert_invalid(
+            CONFIG.replace('removed: "{} removed, {} GB"', "removed: [a]"), "single line"
+        )
+        self.assert_invalid("? [a, b]\n: c\n", "plain text")
+
     def test_wrong_shapes(self):
         """Empty files, top-level lists and scalar sections are rejected"""
 
@@ -218,6 +229,22 @@ class TestWriting(TempDirTestCase):
         text = cfg.render_config(cfg.default_config())
         for name in PROVIDERS:
             self.assertIn(f"\n{name}:\n", text)
+
+    def test_unreadable_file(self):
+        """A file that can't be read is a ConfigError, not a traceback"""
+
+        with self.assertRaises(ConfigError):
+            cfg.read_config(os.path.join(self.tmp, "missing.yaml"))
+
+    def test_failed_write_leaves_nothing_behind(self):
+        """If the final rename fails, the old file stays and no temp file is left"""
+
+        path = self.write("config.yaml", CONFIG)
+        with patch("os.replace", side_effect=OSError("disk full")), \
+                self.assertRaises(OSError):
+            cfg.write_config(path, make_config())
+        self.assertEqual(self.read("config.yaml"), CONFIG)
+        self.assertEqual(os.listdir(self.tmp), ["config.yaml"])
 
     @POSIX_ONLY
     def test_written_privately(self):
@@ -306,6 +333,37 @@ whitelisted = {} is whitelisted!
             cfg.find_config(os.path.join(self.tmp, "config.yaml"))
         self.assertNotIn("SECRETTOKEN", str(ctx.exception))
         self.assertIn("line 3", str(ctx.exception))
+
+
+class TestLegacyIni(TempDirTestCase):
+    """Reading 1.x INI files fails closed too"""
+
+    def assert_invalid(self, text, expected):
+        """An INI file with text must raise a ConfigError mentioning expected"""
+
+        path = self.write("plexorcist.ini", text)
+        with self.assertRaises(ConfigError) as ctx:
+            read_legacy_ini(path)
+        self.assertIn(expected, str(ctx.exception))
+
+    def test_invalid_files(self):
+        """Missing sections, bad numbers, bad booleans and duplicates are errors"""
+
+        self.assert_invalid("[other]\na = b\n", "no [plex] section")
+        self.assert_invalid("[plex]\nport = http\n", "port")
+        self.assert_invalid("[plex]\nuse_https = maybe\n", "true or false")
+        self.assert_invalid("[plex]\ntoken = a\ntoken = b\n", "DuplicateOptionError on line 3")
+        with self.assertRaises(ConfigError):
+            read_legacy_ini(os.path.join(self.tmp, "missing.ini"))
+
+    def test_lists(self):
+        """1.x comma lists: quotes, line breaks, and malformed values"""
+
+        self.assertEqual(parse_list(""), [])
+        self.assertEqual(parse_list('a,\n"b, c"\nd'), ["a", "b, c", "d"])
+        for value in ['"Keep Me, Other', 'a, "b" c']:
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                parse_list(value, "whitelist")
 
 
 if __name__ == "__main__":

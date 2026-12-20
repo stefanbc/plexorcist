@@ -10,7 +10,7 @@ import plexorcist
 from exorcist import EXIT_CONFIG, EXIT_OK
 from exorcist.engine import Cleaner
 from exorcist.log import LOGGER, setup_logging
-from tests.helpers import CONFIG, TempDirTestCase
+from tests.helpers import CONFIG, POSIX_ONLY, TempDirTestCase
 
 
 class CliTestCase(TempDirTestCase):
@@ -130,6 +130,15 @@ class TestLogging(CliTestCase):
         for secret in ("IFTTTKEY", "abc123", "PBKEY"):
             self.assertNotIn(secret, text)
         self.assertIn("***", text)
+
+    @POSIX_ONLY
+    def test_warns_when_config_is_readable_by_others(self):
+        """A config other users can read gets a chmod hint (it holds secrets)"""
+
+        os.chmod(self.config_path, 0o644)
+        with patch.object(Cleaner, "run", return_value=0):
+            self.main()
+        self.assertIn(f"chmod 600 {self.config_path}", self.stderr)
 
     def test_unwritable_log_dir_does_not_crash(self):
         """Without a writable log folder, logging falls back to stderr"""

@@ -171,6 +171,58 @@ class TestWizard(TempDirTestCase):
         self.assertIn("Could not connect", prompter.text)
         self.assertEqual(read_config(self.path).libraries, ("Movies",))
 
+    def test_offline_emby_with_https(self):
+        """Offline: the TLS question, a typed user, and re-asked empty answers"""
+
+        prompter = ScriptedPrompter(
+            answers=[
+                "2", "https://emby.example",  # Emby over https
+                "maybe", "n",                 # an invalid yes/no, then: don't verify TLS
+                "n",                          # don't retry the connection
+                "", "bob",                    # a user is required; typed by hand
+                "", "Films", "",              # at least one library is required
+                "", "n", "",
+            ],
+            secrets=["", "KEY", "", ""],      # the API key is required
+        )
+        provider = MagicMock()
+        provider.list_libraries.return_value = None
+        with patch("exorcist.wizard.create_provider", return_value=provider):
+            self.assertEqual(self.run_wizard(prompter), EXIT_OK)
+
+        config = read_config(self.path)
+        self.assertEqual(config.server.url, "https://emby.example")
+        self.assertFalse(config.server.verify_ssl)
+        self.assertEqual(config.server.user, "bob")
+        self.assertEqual(config.libraries, ("Films",))
+        provider.list_users.assert_not_called()  # No second failing request
+        for message in ("This is required", "answer y or n", "A user is required",
+                        "at least one library"):
+            self.assertIn(message, prompter.text)
+
+    def test_offline_keeps_libraries_and_replaces_whitelist(self):
+        """Offline, current libraries can be kept; the whitelist can be replaced"""
+
+        self.write("config.yaml", CONFIG)
+        prompter = ScriptedPrompter(
+            answers=["", "", "n", "", "", "n", "New Title", "", ""], secrets=["", "", ""]
+        )
+        provider = MagicMock()
+        provider.list_libraries.return_value = None
+        with patch("exorcist.wizard.create_provider", return_value=provider):
+            self.assertEqual(self.run_wizard(prompter), EXIT_OK)
+        config = read_config(self.path)
+        self.assertEqual(config.libraries, ("Movies", "2"))
+        self.assertEqual(config.whitelist, ("New Title",))
+
+    def test_failed_save(self):
+        """A file that can't be written is reported with exit code 2"""
+
+        prompter = ScriptedPrompter(answers=["1", "", "1", "", "n", ""], secrets=["T", "", ""])
+        with fake_server(), patch("exorcist.wizard.write_config", side_effect=OSError("ro")), \
+                self.assertLogs("plexorcist", level="ERROR"):
+            self.assertEqual(self.run_wizard(prompter), EXIT_CONFIG)
+
     def test_interrupt_saves_nothing(self):
         """Ctrl+C (or no terminal) leaves the file as it was"""
 

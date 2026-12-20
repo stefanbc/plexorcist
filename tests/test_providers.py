@@ -169,6 +169,20 @@ class TestPlex(unittest.TestCase):
         self.assertFalse(provider.delete(provider.to_item(plex_video("../../x"))))
         self.assertTrue(provider.http.request.call_args.args[1].endswith("/metadata/..%2F..%2Fx"))
 
+    def test_failed_pages(self):
+        """A failed or malformed page fails the whole library, never an empty one"""
+
+        self.assertIsNone(plex([None]).fetch_watched(Library("1", "M")))
+        provider = plex([plex_container(Metadata=[plex_video("1"), plex_video("2")]), None])
+        provider.page_size = 2
+        self.assertIsNone(provider.fetch_watched(Library("1", "M")))
+
+    def test_defaults_for_optional_steps(self):
+        """Plex needs no preparation and has no user choice"""
+
+        self.assertTrue(plex().prepare())
+        self.assertEqual(plex().list_users(), [])
+
     def test_verify_ssl(self):
         """verify_ssl applies to Plex requests"""
 
@@ -251,6 +265,21 @@ class TestEmby(unittest.TestCase):
         self.assertEqual(call.args[1], "http://emby.local:8096/emby/Users/u1/Items")
         self.assertEqual(call.kwargs["params"]["ParentId"], "3")
         self.assertEqual(call.kwargs["params"]["IsPlayed"], "true")
+
+    def test_server_failures(self):
+        """Failed or malformed responses are failures, never empty results"""
+
+        self.assertIsNone(emby([None]).list_users())
+        self.assertIsNone(emby([None]).list_libraries())
+        with self.assertLogs("plexorcist", level="ERROR"):
+            self.assertFalse(emby([None]).prepare())
+        failed = emby([self.USERS, None])  # The HTTP client logged the failure
+        failed.prepare()
+        self.assertIsNone(failed.fetch_watched(Library("3", "Movies")))
+        malformed = emby([self.USERS, response([1, 2])])
+        malformed.prepare()
+        with self.assertLogs("plexorcist", level="ERROR"):
+            self.assertIsNone(malformed.fetch_watched(Library("3", "Movies")))
 
     def test_fetch_requires_prepare(self):
         """Fetching without a user is a programming error, not an empty library"""
