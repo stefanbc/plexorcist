@@ -11,6 +11,8 @@ from exorcist.providers.base import (
     MediaProvider,
     ServerConfig,
     User,
+    library_reference,
+    match_library,
 )
 from exorcist.providers.emby import EmbyProvider
 from exorcist.providers.plex import PlexProvider
@@ -25,6 +27,8 @@ __all__ = [
     "ServerConfig",
     "User",
     "create_provider",
+    "library_reference",
+    "match_library",
 ]
 
 

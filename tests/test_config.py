@@ -123,6 +123,16 @@ class TestInvalidConfig(unittest.TestCase):
             CONFIG.replace("http://plex.local", "http://me:SECRETPW@plex.local"), "user name"
         )
         self.assertNotIn("SECRETPW", str(error))
+        # Invalid in another way too: still never echoed
+        for url in ("http://me:SECRETPW@plex.local:bad", "http://me:SECRETPW@x?q=1"):
+            error = self.assert_invalid(CONFIG.replace("http://plex.local:32400", url), "plex.url")
+            self.assertNotIn("SECRETPW", str(error))
+        # Unparseable URLs are config errors, not tracebacks
+        self.assert_invalid(CONFIG.replace("http://plex.local:32400", "http://[broken"), "plex.url")
+        webhook = "https://maker.ifttt.com/trigger/plex/with/key/IFTTTKEY"
+        for broken in ("https://[broken", "https://"):
+            with self.subTest(webhook=broken):
+                self.assert_invalid(CONFIG.replace(webhook, broken), "https://")
         error = self.assert_invalid(
             CONFIG.replace("https://maker", "http://maker"), "https://"
         )
@@ -150,6 +160,9 @@ class TestInvalidConfig(unittest.TestCase):
         self.assert_invalid(CONFIG.replace("removed:", "remvoed:"), "remvoed")
         self.assert_invalid(CONFIG.replace('"{} removed, {} GB"', '"{} {} {}"'), "at most 2")
         self.assert_invalid(CONFIG.replace('"{} removed, {} GB"', '"{name}"'), "removed")
+        # Valid with text, but the count is a number at run time: caught at load time
+        self.assert_invalid(CONFIG.replace('"{} removed, {} GB"', '"{0[0]} removed"'), "removed")
+        self.assert_invalid(CONFIG.replace('"{} removed, {} GB"', '"{0.upper} gone"'), "removed")
 
     def test_syntax_errors_do_not_leak_secrets(self):
         """YAML errors give a line number, never the line itself"""
@@ -335,6 +348,24 @@ whitelisted = {} is whitelisted!
         with self.assertLogs("plexorcist", level="WARNING") as logs:
             cfg.find_config(ini_path)
         self.assertIn("no longer read", logs.output[0])
+
+    def test_other_configs_never_use_plexorcist_ini(self):
+        """A missing kids.ini or kids.yaml is not replaced by plexorcist.ini's settings"""
+
+        self.write("plexorcist.ini", self.INI)
+        for name in ("kids.ini", "kids.yaml"):
+            with self.subTest(name=name), self.assertRaises(ConfigNotFoundError):
+                cfg.find_config(os.path.join(self.tmp, name))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "kids.yaml")))
+
+    def test_migration_write_failure_is_a_config_error(self):
+        """If config.yaml can't be written, migration fails with exit code 2, not a traceback"""
+
+        self.write("plexorcist.ini", self.INI)
+        with patch("exorcist.config.write_config", side_effect=PermissionError(13, "denied")), \
+                self.assertRaises(ConfigError) as ctx:
+            cfg.find_config(os.path.join(self.tmp, "config.yaml"))
+        self.assertIn("denied", str(ctx.exception))
 
     def test_invalid_ini_is_not_migrated(self):
         """A 1.x file with an invalid value fails closed and writes nothing"""

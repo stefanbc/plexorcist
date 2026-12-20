@@ -9,7 +9,7 @@ from exorcist.config import parse_older_than
 from exorcist.http_client import HttpClient
 from exorcist.log import LOGGER
 from exorcist.notify import send_notifications
-from exorcist.providers import PROVIDERS, create_provider
+from exorcist.providers import PROVIDERS, create_provider, match_library
 from exorcist.report import append_report
 
 BYTES_PER_GB = 1024**3
@@ -122,10 +122,7 @@ class Cleaner:
 
         chosen = []
         for wanted in self.config.libraries:
-            matches = [library for library in available if library.library_id == wanted]
-            matches = matches or [
-                library for library in available if library.name.casefold() == wanted.casefold()
-            ]
+            matches = match_library(wanted, available)
             if len(matches) != 1:
                 problem = "matches several libraries: use its id" if matches else "was not found"
                 LOGGER.error(

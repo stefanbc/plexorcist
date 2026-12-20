@@ -28,21 +28,25 @@ ISO_DATE = re.compile(
 def parse_date(value):
     """Unix time from an Emby date such as 2024-01-05T20:31:12.0000000Z, 0 if unreadable
 
+    An unreadable date counts as unknown, which keeps the item when older_than is set.
+
     datetime.fromisoformat can't read 7 fractional digits before Python 3.11.
     """
 
     match = ISO_DATE.fullmatch(value.strip()) if isinstance(value, str) else None
     if not match:
         return 0
-    moment = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S")
     zone = match.group(2) or "Z"  # Emby sends UTC
-    if zone == "Z":
+    try:
+        moment = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S")
         offset = timedelta(0)
-    else:
-        sign = -1 if zone[0] == "-" else 1
-        digits = zone[1:].replace(":", "")
-        offset = sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
-    return int(moment.replace(tzinfo=timezone(offset)).timestamp())
+        if zone != "Z":
+            sign = -1 if zone[0] == "-" else 1
+            digits = zone[1:].replace(":", "")
+            offset = sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+        return int(moment.replace(tzinfo=timezone(offset)).timestamp())
+    except (OverflowError, ValueError):  # Such as February 30, or an offset of +25:00
+        return 0
 
 
 def query_items(data):

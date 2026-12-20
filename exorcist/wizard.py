@@ -17,12 +17,13 @@ from exorcist.config import (
     parse_older_than,
     read_config,
     validate_url,
+    validate_webhook,
     write_config,
     yaml_path_for,
 )
 from exorcist.http_client import HttpClient
 from exorcist.log import LOGGER, REDACTOR
-from exorcist.providers import PROVIDERS, create_provider
+from exorcist.providers import PROVIDERS, create_provider, library_reference, match_library
 
 WELCOME = """
     Behold! Thou art about to bind Plexorcist unto thy media server.
@@ -179,10 +180,6 @@ def _config_error_check(validate):
     return check
 
 
-def _webhook_check(answer):
-    return None if answer.startswith("https://") else "The webhook must start with https://"
-
-
 # ────────────────────────────── Steps ──────────────────────────────
 
 
@@ -214,9 +211,9 @@ def ask_server(prompter, config, name, http):
         url = prompter.ask(
             f"{provider_class.label} server address",
             server.url,
-            check=_config_error_check(lambda value: validate_url(value, "The address")),
+            check=_config_error_check(lambda value: validate_url(value, "It")),
         )
-        url = validate_url(url, "The address")
+        url = validate_url(url, "It")
         prompter.say(f"  Find your {provider_class.token_label}: {provider_class.token_help}")
         token = prompter.ask_secret(provider_class.token_label, server.token, required=True)
         REDACTOR.add(token)
@@ -281,18 +278,18 @@ def ask_libraries(prompter, config, libraries):
 
     prompter.step(3, "Libraries")
     if libraries:
-        wanted = {entry.casefold() for entry in config.libraries}
-        defaults = [
-            index
-            for index, library in enumerate(libraries)
-            if library.library_id in config.libraries or library.name.casefold() in wanted
-        ]
+        current = set()
+        for entry in config.libraries:
+            matches = match_library(entry, libraries)
+            if len(matches) == 1:
+                current.add(matches[0])
         chosen = prompter.choose_many(
             "Which libraries should Plexorcist clean?",
             [library.name for library in libraries],
-            defaults,
+            [index for index, library in enumerate(libraries) if library in current],
         )
-        return tuple(libraries[index].name for index in chosen)
+        # Names when they are unambiguous, so the file stays readable; ids otherwise
+        return tuple(library_reference(libraries[index], libraries) for index in chosen)
 
     if config.libraries:
         prompter.say(f"  Current libraries: {', '.join(config.libraries)}")
@@ -341,7 +338,9 @@ def ask_notifications(prompter, config):
         "Pushbullet access token (pushbullet.com > Settings)", config.pushbullet_key
     )
     ifttt_webhook = prompter.ask_secret(
-        "IFTTT webhook URL", config.ifttt_webhook, check=_webhook_check
+        "IFTTT webhook URL",
+        config.ifttt_webhook,
+        check=_config_error_check(lambda value: validate_webhook(value, "It")),
     )
     REDACTOR.add(pushbullet_key, ifttt_webhook)
     return pushbullet_key, ifttt_webhook

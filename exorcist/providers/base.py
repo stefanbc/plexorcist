@@ -172,6 +172,26 @@ class MediaProvider(ABC):
         """
 
 
+def match_library(wanted, libraries):
+    """The libraries a configured entry means: an exact id, otherwise names ignoring case
+
+    The engine uses exactly one match and skips an entry with none or several.
+    """
+
+    by_id = [library for library in libraries if library.library_id == wanted]
+    return by_id or [
+        library for library in libraries if library.name.casefold() == wanted.casefold()
+    ]
+
+
+def library_reference(library, libraries):
+    """How to write a library in the config: its name, unless that could mean another one"""
+
+    if match_library(library.name, libraries) == [library]:
+        return library.name
+    return library.library_id
+
+
 def path_segment(value):
     """Quote an id for use in a URL path, so a bad id can't change the path"""
 

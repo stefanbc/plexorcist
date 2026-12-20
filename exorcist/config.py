@@ -45,14 +45,15 @@ DEFAULT_MESSAGES = {
     "dry_run_summary": "[dry run] {} watched videos would be removed and {} GB reclaimed",
     "delete_failed": "Failed to remove: {}",
 }
+# Sample arguments of the types each message is formatted with at run time
 MESSAGE_ARGS = {
-    "whitelisted": 1,
-    "removed": 2,
-    "notification": 0,
-    "no_videos": 0,
-    "dry_run": 1,
-    "dry_run_summary": 2,
-    "delete_failed": 1,
+    "whitelisted": ("Title",),
+    "removed": (2, 1.5),
+    "notification": (),
+    "no_videos": (),
+    "dry_run": ("Title",),
+    "dry_run_summary": (2, 1.5),
+    "delete_failed": ("Title",),
 }
 NOTIFICATION_KEYS = ("pushbullet_key", "ifttt_webhook")
 TOP_LEVEL_KEYS = {
@@ -106,23 +107,36 @@ def parse_older_than(value, now=None):
 
 
 def validate_url(value, option):
-    """Return a server URL without its trailing slash, or raise ConfigError"""
+    """Return a server URL without its trailing slash, or raise ConfigError
 
-    parsed = urllib.parse.urlsplit(value.strip())
+    The value is never echoed in the error: it could hold a password.
+    """
+
     try:
+        parsed = urllib.parse.urlsplit(value.strip())
         valid = parsed.scheme in ("http", "https") and parsed.hostname and (
             parsed.port is None or parsed.port > 0
         )
-    except ValueError:  # A port that isn't a number, or is out of range
+    except ValueError:  # Such as http://[broken, or a port that isn't a number
         valid = False
-    if not valid or parsed.query or parsed.fragment:
-        raise ConfigError(
-            f"{option} must be an address such as http://localhost:32400, not {value!r}"
-        )
-    if parsed.username or parsed.password:
-        # Not echoed: the value holds a password
+    if valid and (parsed.username or parsed.password):
         raise ConfigError(f"{option} must not contain a user name or password")
+    if not valid or parsed.query or parsed.fragment:
+        raise ConfigError(f"{option} must be a full address, such as http://localhost:32400")
     return value.strip().rstrip("/")
+
+
+def validate_webhook(value, option="notifications.ifttt_webhook"):
+    """Return an https:// webhook URL, or raise ConfigError (never echoing its key)"""
+
+    try:
+        parsed = urllib.parse.urlsplit(value.strip())
+        valid = parsed.scheme == "https" and bool(parsed.hostname)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError(f"{option} must be an https:// URL")
+    return value.strip()
 
 
 @dataclass(frozen=True)
@@ -306,12 +320,15 @@ def find_config(path):
 
 
 def _find_legacy(yaml_path):
-    """The 1.x INI file to migrate into yaml_path: same name, or plexorcist.ini beside it"""
+    """The 1.x INI file to migrate into yaml_path, if there is one
 
-    candidates = (
-        os.path.splitext(yaml_path)[0] + LEGACY_SUFFIX,
-        os.path.join(os.path.dirname(yaml_path), LEGACY_FILE_NAME),
-    )
+    Only the INI file of the same name counts, plus plexorcist.ini for the default
+    config.yaml, so a missing kids.yaml never picks up another config's settings.
+    """
+
+    candidates = [os.path.splitext(yaml_path)[0] + LEGACY_SUFFIX]
+    if os.path.basename(yaml_path) == CONFIG_FILE_NAME:
+        candidates.append(os.path.join(os.path.dirname(yaml_path), LEGACY_FILE_NAME))
     return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
 
 
@@ -319,7 +336,12 @@ def migrate_legacy(ini_path, yaml_path):
     """Convert a 1.x plexorcist.ini into config.yaml (the INI file is kept)"""
 
     config = config_from_data(read_legacy_ini(ini_path))
-    write_config(yaml_path, config)
+    try:
+        write_config(yaml_path, config)
+    except OSError as err:
+        raise ConfigError(
+            f"Cannot convert {ini_path}: writing {yaml_path} failed ({err.strerror})"
+        ) from None
     LOGGER.warning(
         "Moved your settings from %s to %s. Plexorcist now reads only %s, "
         "so you can delete the old file.",
@@ -413,12 +435,8 @@ def _notifications(section):
     for key in NOTIFICATION_KEYS:
         value = _text(section, key, f"notifications.{key}")
         values[key] = value if is_set(value) else ""
-    webhook = values["ifttt_webhook"]
-    if webhook:
-        parsed = urllib.parse.urlsplit(webhook)
-        if parsed.scheme != "https" or not parsed.netloc:
-            # Not echoed: the URL holds the IFTTT key
-            raise ConfigError("notifications.ifttt_webhook must be an https:// URL")
+    if values["ifttt_webhook"]:
+        values["ifttt_webhook"] = validate_webhook(values["ifttt_webhook"])
     return values
 
 
@@ -429,11 +447,11 @@ def _messages(section):
         if not isinstance(text, str):
             raise ConfigError(f"messages.{key} must be a single line of text")
         try:
-            text.format(*["x"] * MESSAGE_ARGS[key])
-        except (IndexError, KeyError, ValueError):
+            text.format(*MESSAGE_ARGS[key])
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             raise ConfigError(
-                f"messages.{key} can use at most {MESSAGE_ARGS[key]} '{{}}' placeholders, "
-                "and no other braces"
+                f"messages.{key} can use at most {len(MESSAGE_ARGS[key])} '{{}}' "
+                "placeholders, and no other braces"
             ) from None
         if text != DEFAULT_MESSAGES[key]:
             messages[key] = text

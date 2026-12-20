@@ -258,32 +258,43 @@ leftover_folders() {
   for dir in "$(dirname "$INSTALL_DIR")"/plexorcist-*; do
     [[ "$(basename "$dir")" =~ ^plexorcist-[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     [[ -d "$dir" && -f "$dir/plexorcist.py" && "$dir" != "$INSTALL_DIR" ]] || continue
-    [[ -e "$dir/.venv" || -e "$dir/.git" || -e "$dir/plexorcist.log" || -e "$dir/plexorcist_report.csv" ]] && continue
-    [[ -e "$dir/config.yaml" ]] && continue
+    [[ -e "$dir/.venv" || -e "$dir/.git" || -e "$dir/plexorcist.log" ]] && continue
+    [[ -e "$dir/plexorcist_report.csv" || -e "$dir/report.csv" || -e "$dir/config.yaml" ]] && continue
     ini_token_is_set "$dir" && continue
     printf '%s\n' "$dir"
   done
   return 0
 }
 
-# Files and folders of older versions that no longer exist
-OLD_FILES=(utils test_plexorcist.py plexorcist_utils plexorcist.example.ini
-  tests/test_plexorcist.py tests/test_utils.py)
+# Is the installed version 2.x or later? It keeps its code in exorcist/ and its settings
+# in config.yaml. 'plexorcist.sh --update --version 1.x' rolls back to the 1.x layout,
+# so the steps below look at what is installed instead of assuming the newest layout.
+is_v2() { grep -q '^from exorcist' "$INSTALL_DIR/plexorcist.py" 2>/dev/null; }
+
+# Files and folders that older versions had and the installed version doesn't.
+# 1.x files are only removed from a 2.x install, so a rollback to 1.x keeps working.
+old_files() {
+  printf '%s\n' utils test_plexorcist.py
+  if is_v2; then
+    printf '%s\n' plexorcist_utils plexorcist.example.ini tests/test_plexorcist.py tests/test_utils.py
+  fi
+}
 
 # An update that didn't finish: no working .venv, or files from older versions still
 # there. Leftover folders don't count: removing them is optional, and a user may keep them.
 unfinished_update() {
-  local old
-  "$INSTALL_DIR/.venv/bin/python" -c 'import requests, yaml' >/dev/null 2>&1 || return 0
-  for old in "${OLD_FILES[@]}"; do
+  local old modules="requests, xmltodict"
+  is_v2 && modules="requests, yaml"
+  "$INSTALL_DIR/.venv/bin/python" -c "import $modules" >/dev/null 2>&1 || return 0
+  while IFS= read -r old; do
     [[ -e "$INSTALL_DIR/$old" ]] && return 0
-  done
+  done <<<"$(old_files)"
   return 1
 }
 
 remove_old_files() {
   local dir old
-  for old in "${OLD_FILES[@]}"; do rm -rf "${INSTALL_DIR:?}/$old"; done
+  while IFS= read -r old; do rm -rf "${INSTALL_DIR:?}/$old"; done <<<"$(old_files)"
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     if ask "Remove $dir, left over from an earlier update?" y; then
@@ -318,6 +329,10 @@ run_plexorcist() {
 # Sets CONFIG_STATUS to that exit code.
 setup_config() {
   CONFIG_STATUS=2
+  if ! is_v2; then
+    setup_legacy_config
+    return
+  fi
   if [[ -f "$INSTALL_DIR/config.yaml" || -f "$INSTALL_DIR/plexorcist.ini" ]]; then
     note "Checking your settings and the connection to your media server…"
     CONFIG_STATUS=0; run_plexorcist --check || CONFIG_STATUS=$?
@@ -332,20 +347,45 @@ setup_config() {
     fi
   fi
 
-  if [[ ! -f "$INSTALL_DIR/config.yaml" ]]; then
+  # Seed the example only when there are no settings at all: a 1.x plexorcist.ini that
+  # couldn't be converted (see the error above) must stay the one that gets converted
+  if [[ ! -f "$INSTALL_DIR/config.yaml" && ! -f "$INSTALL_DIR/plexorcist.ini" ]]; then
     (umask 077; cp "$INSTALL_DIR/config.example.yaml" "$INSTALL_DIR/config.yaml")
     ok "Created config.yaml from the example (readable only by you)"
   fi
-  chmod 600 "$INSTALL_DIR/config.yaml"
+  if [[ -f "$INSTALL_DIR/config.yaml" ]]; then chmod 600 "$INSTALL_DIR/config.yaml"; fi
 
   case "$CONFIG_STATUS" in
     0) ok "Plexorcist is set up and connected." ;;
     1) warn "Plexorcist can't reach your media server, or a library is missing (see above)."
        note "Fix it with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config" ;;
     *) warn "Plexorcist isn't set up yet. Nothing will be deleted until it is."
-       note "Set it up with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config"
-       note "or edit $INSTALL_DIR/config.yaml by hand." ;;
+       if [[ ! -f "$INSTALL_DIR/config.yaml" ]]; then
+         note "Fix the problem above in $INSTALL_DIR/plexorcist.ini, then run:"
+         note "$INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --check"
+       else
+         note "Set it up with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config"
+         note "or edit $INSTALL_DIR/config.yaml by hand."
+       fi ;;
   esac
+}
+
+# Setup for a 1.x install (after 'plexorcist.sh --update --version 1.x'): it reads
+# plexorcist.ini and has no --check, so only offer its own --config wizard
+setup_legacy_config() {
+  if [[ ! -f "$INSTALL_DIR/plexorcist.ini" && -f "$INSTALL_DIR/plexorcist.example.ini" ]]; then
+    (umask 077; cp "$INSTALL_DIR/plexorcist.example.ini" "$INSTALL_DIR/plexorcist.ini")
+    ok "Created plexorcist.ini from the example (readable only by you)"
+  fi
+  if ! ini_token_is_set "$INSTALL_DIR" && can_prompt &&
+    ask "Your Plex token isn't set yet. Run the configuration wizard now?" y; then
+    run_plexorcist --config || true
+  fi
+  if ini_token_is_set "$INSTALL_DIR"; then
+    CONFIG_STATUS=0
+  else
+    note "Configure it with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config"
+  fi
 }
 
 offer_dry_run() {
@@ -529,11 +569,13 @@ finish_update() {
 }
 
 finish() {
+  local settings="config.yaml" check="Check       .venv/bin/python plexorcist.py --check"
+  if ! is_v2; then settings="plexorcist.ini" check=""; fi
   box "$1" "" \
     "cd $INSTALL_DIR" \
     "" \
-    "Settings    config.yaml (or: .venv/bin/python plexorcist.py --config)" \
-    "Check       .venv/bin/python plexorcist.py --check" \
+    "Settings    $settings (or: .venv/bin/python plexorcist.py --config)" \
+    ${check:+"$check"} \
     "Preview     .venv/bin/python plexorcist.py --dry-run" \
     "Run         .venv/bin/python plexorcist.py" \
     "Update      ./plexorcist.sh --update" \

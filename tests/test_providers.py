@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from exorcist.providers import PROVIDERS, Library, ServerConfig
-from exorcist.providers.base import collect_pages
+from exorcist.providers.base import collect_pages, library_reference, match_library
 from exorcist.providers.emby import EmbyProvider, parse_date
 from exorcist.providers.plex import PlexProvider
 from tests.helpers import response
@@ -41,6 +41,24 @@ def plex_video(key, kind="movie", **fields):
     """Plex metadata for one video"""
 
     return {"ratingKey": key, "type": kind, "title": f"t{key}", "viewCount": 1, **fields}
+
+
+class TestLibraryMatching(unittest.TestCase):
+    """match_library and library_reference, shared by the engine and the wizard"""
+
+    def test_reference_is_the_name_unless_ambiguous(self):
+        """A name is written only when it can't mean another library"""
+
+        movies, two, other = Library("1", "Movies"), Library("7", "2"), Library("2", "Kids")
+        dupe_a, dupe_b = Library("8", "Films"), Library("9", "films")
+        libraries = [movies, two, other, dupe_a, dupe_b]
+        self.assertEqual(library_reference(movies, libraries), "Movies")
+        self.assertEqual(library_reference(two, libraries), "7")  # "2" is Kids' id
+        self.assertEqual(library_reference(dupe_a, libraries), "8")
+        self.assertEqual(library_reference(dupe_b, libraries), "9")
+        for library in libraries:
+            reference = library_reference(library, libraries)
+            self.assertEqual(match_library(reference, libraries), [library])
 
 
 class TestRegistry(unittest.TestCase):
@@ -304,7 +322,7 @@ class TestEmby(unittest.TestCase):
         self.assertEqual(parse_date("2024-01-05T20:31:12Z"), base)
         self.assertEqual(parse_date("2024-01-05T20:31:12"), base)
         self.assertEqual(parse_date("2024-01-05T22:31:12.5+02:00"), base)
-        for junk in (None, "", "yesterday", 5):
+        for junk in (None, "", "yesterday", 5, "2024-02-30T20:31:12Z", "2024-01-05T20:31:12+25:00"):
             self.assertEqual(parse_date(junk), 0)
 
 

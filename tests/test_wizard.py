@@ -112,6 +112,17 @@ class TestWizard(TempDirTestCase):
         self.assertEqual(config.libraries, ("Movies",))
         self.assertEqual(config.older_than, "0")
 
+    def test_ambiguous_library_names_are_saved_as_ids(self):
+        """A library named like another's id, or sharing a name, is saved by id"""
+
+        libraries = [Library("7", "2"), Library("2", "Kids"), Library("8", "Films"),
+                     Library("9", "films")]
+        prompter = ScriptedPrompter(answers=["1", "", "1, 2, 4", "", "n", ""],
+                                    secrets=["T", "", ""])
+        with fake_server(libraries=libraries):
+            self.assertEqual(self.run_wizard(prompter), EXIT_OK)
+        self.assertEqual(read_config(self.path).libraries, ("7", "Kids", "9"))
+
     def test_single_emby_user_is_picked(self):
         """With one user on the server there is nothing to choose"""
 
@@ -147,15 +158,15 @@ class TestWizard(TempDirTestCase):
         prompter = ScriptedPrompter(
             answers=["9", "1", "plex.local", "http://plex.local:32400",
                      "", "1", "1x", "3h", "n", ""],
-            secrets=["T", "", "http://not-https", ""],
+            secrets=["T", "", "http://not-https", "https://", ""],
         )
         with fake_server():
             self.assertEqual(self.run_wizard(prompter), EXIT_OK)
         self.assertIn("Enter a number from 1 to 2", prompter.text)
-        self.assertIn("must be an address", prompter.text)
+        self.assertIn("It must be a full address", prompter.text)
         self.assertIn("Enter one or more numbers", prompter.text)
         self.assertIn("Invalid older_than", prompter.text)
-        self.assertIn("must start with https://", prompter.text)
+        self.assertEqual(prompter.text.count("It must be an https:// URL"), 2)
         self.assertEqual(read_config(self.path).older_than, "3h")
 
     def test_connection_failure_can_continue(self):
