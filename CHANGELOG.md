@@ -9,7 +9,7 @@ All notable changes to Plexorcist. Versions follow [semantic versioning](https:/
 
 - Settings now live in `config.yaml` instead of `plexorcist.ini`. Your `plexorcist.ini` is converted automatically on the next run, or when you finish this update with `./plexorcist/plexorcist.sh --update`. The old file is kept but no longer read: delete it once you've checked `config.yaml`. Your cron job needs no change.
 - The report is now `report.csv`, with one row per run instead of one per library. Your `plexorcist_report.csv` is renamed on the next run, history included.
-- The config is stricter. A misspelled setting, a setting written twice, or a list written on one line now stops the run with exit code `2` and says what to fix. Lists take one `- entry` per line.
+- The config is stricter. A misspelled setting, a setting written twice, or a list written on one line now stops the run with exit code `2` and says what to fix. Lists take one `- entry` per line. YAML tags such as `!!int` are not accepted: write plain values.
 - `xmltodict` is no longer needed. The dependencies are `requests` and `PyYAML`, and the updater installs them.
 - The `ifttt_error` message no longer exists: when no notification service is set, nothing is logged.
 

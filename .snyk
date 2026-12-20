@@ -1,0 +1,16 @@
+# Snyk (https://snyk.io) policy file
+version: v1.25.1
+ignore:
+  SNYK-PYTHON-PYYAML-23352466:
+    - '*':
+        reason: >-
+          CVE-2026-142207: slow parsing of long sexagesimal ints in PyYAML's
+          construct_yaml_int. No fixed release exists yet. Plexorcist's loader
+          (exorcist/config.py, _StrictLoader) has no implicit resolvers and no
+          int or float constructors, and rejects explicit tags, so that code is
+          unreachable; tests/test_config.py covers it. It only reads the user's
+          own config file. When a fixed PyYAML is released, raise the minimum
+          version in requirements.txt and pyproject.toml and remove this entry.
+        expires: 2027-03-20T00:00:00.000Z
+        created: 2026-12-20T00:00:00.000Z
+patch: {}

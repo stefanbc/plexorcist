@@ -182,9 +182,16 @@ class Config:  # pylint: disable=too-many-instance-attributes
 
 
 class _StrictLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
-    """SafeLoader where every scalar is a string and duplicate keys are errors"""
+    """SafeLoader that builds only text, lists and mappings, and rejects duplicate keys
+
+    No implicit resolvers: every plain scalar is a string. No constructors for
+    other types: an explicit tag such as !!int is an error. This also keeps
+    PyYAML's int and float constructors unreachable (CVE-2026-142207, slow
+    parsing of long sexagesimal numbers such as 1:2:3:...).
+    """
 
     yaml_implicit_resolvers = {}
+    yaml_constructors = {}
 
 
 def _construct_mapping(loader, node):
@@ -203,9 +210,22 @@ def _construct_mapping(loader, node):
     return mapping
 
 
+def _reject_tag(loader, node):  # pylint: disable=unused-argument
+    raise yaml.constructor.ConstructorError(
+        None, None, f"the tag {node.tag} is not allowed: write plain values", node.start_mark
+    )
+
+
+_StrictLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_SCALAR_TAG, yaml.SafeLoader.construct_yaml_str
+)
+_StrictLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG, yaml.SafeLoader.construct_yaml_seq
+)
 _StrictLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping
 )
+_StrictLoader.add_constructor(None, _reject_tag)  # Every other tag
 
 
 def describe_yaml_error(err):

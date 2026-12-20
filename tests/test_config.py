@@ -167,6 +167,25 @@ class TestInvalidConfig(unittest.TestCase):
         )
         self.assert_invalid("? [a, b]\n: c\n", "plain text")
 
+    def test_explicit_tags_are_rejected(self):
+        """Only text, lists and mappings: !!int, !!float and other tags are errors
+
+        This also keeps PyYAML's int constructor, which parses long sexagesimal
+        numbers in quadratic time (CVE-2026-142207), unreachable.
+        """
+
+        for tag in ("!!int", "!!float", "!!bool", "!!timestamp", "!!binary", "!custom"):
+            with self.subTest(tag=tag):
+                self.assert_invalid(CONFIG + f"timeout: {tag} 30\n", "not allowed")
+        self.assert_invalid(CONFIG + "timeout: !!int " + "1:" * 20000 + "1\n", "not allowed")
+
+    def test_sexagesimal_looking_values_stay_text(self):
+        """A plain 1:2:3 value is text, never a base-60 number"""
+
+        long_value = "1:" * 20000 + "1"
+        config = make_config(CONFIG.replace("- Keep Me", f"- {long_value}\n  - 1:30"))
+        self.assertEqual(config.whitelist[:2], (long_value, "1:30"))
+
     def test_wrong_shapes(self):
         """Empty files, top-level lists and scalar sections are rejected"""
 
