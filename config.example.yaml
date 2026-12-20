@@ -1,0 +1,51 @@
+# Plexorcist configuration: https://github.com/stefanbc/plexorcist#configuration
+# Edit it here, or run: plexorcist.py --config
+# It holds secrets: keep it readable only by you (chmod 600 config.yaml).
+
+# The media server to clean: plex or emby
+provider: plex
+
+# Plex: the server address and your Plex token. Find the token at
+# https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/
+plex:
+  url: "http://localhost:32400"
+  token: "<your_plex_token_here>"
+  # Set to false only for a self-signed certificate you trust
+  verify_ssl: true
+
+# Emby: the server address, an API key (Emby dashboard > Advanced > API Keys),
+# and the user whose watched status counts (a name or a user id)
+emby:
+  url: "http://localhost:8096"
+  api_key: "<your_emby_api_key_here>"
+  user: "<your_emby_user_name_here>"
+  # Set to false only for a self-signed certificate you trust
+  verify_ssl: true
+
+# The libraries to clean, by name or id
+libraries:
+  - "Movies"
+  - "TV Shows"
+
+# Titles that are never deleted: a movie, a whole series, or one episode
+# written "Series - Episode". Matching ignores case.
+whitelist:
+  - "Breaking Bad"
+  - "Lost - Pilot"
+
+# Only delete videos last watched longer ago than this, in w(eeks), d(ays),
+# h(ours) and m(inutes), for example "1w 2d 4h 30m". "0" deletes them right away.
+older_than: "1d"
+
+# Seconds to wait for each request
+timeout: 30
+
+# Optional: leave empty to turn off
+notifications:
+  pushbullet_key: ""
+  # An IFTTT webhook URL; the message is sent as value1
+  ifttt_webhook: ""
+
+# Translate or reword any message; the ones left out stay in English. For example:
+#   removed: "{} watched videos were removed and {} GB reclaimed:"
+messages: {}

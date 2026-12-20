@@ -6,7 +6,7 @@
 #   Check:    ./plexorcist/plexorcist.sh --check
 #   Help:     ./plexorcist/plexorcist.sh --help
 #
-# Your plexorcist.ini, logs and reports are never overwritten.
+# Your config.yaml (or 1.x plexorcist.ini), logs and reports are never overwritten.
 
 set -euo pipefail
 
@@ -145,7 +145,7 @@ ${BOLD}Plexorcist installer${RESET}
 Usage: plexorcist.sh [command] [options]
 
 Commands:
-  (none)            Install into ./plexorcist (or offer to update it if it exists)
+  (none)            Install into ./plexorcist and set it up (or update an existing install)
   --update          Update an existing install, showing what changed first
   --check           Show the installed and latest versions, and what's new
 
@@ -155,7 +155,7 @@ Options:
   -y, --yes         Don't ask; accept the defaults (also used without a terminal)
   -h, --help        Show this help
 
-Your plexorcist.ini, logs and reports are never overwritten.
+Your config.yaml, logs and reports are never overwritten.
 EOF
 }
 
@@ -238,8 +238,8 @@ make_backup() {
   (
     umask 077
     tar -czf "$backup" -C "$INSTALL_DIR" \
-      --exclude ./.venv --exclude './.backup-*' --exclude ./plexorcist.ini \
-      --exclude './plexorcist.log*' --exclude ./plexorcist_report.csv .
+      --exclude ./.venv --exclude './.backup-*' --exclude ./config.yaml --exclude ./plexorcist.ini \
+      --exclude './plexorcist.log*' --exclude ./report.csv --exclude ./plexorcist_report.csv .
   )
   chmod 600 "$backup"
   # shellcheck disable=SC2012  # backup names are ours: no odd characters
@@ -251,31 +251,39 @@ make_backup() {
 # The 1.3.x updater unzipped each release next to the install as plexorcist-X.Y.Z and
 # could stop halfway, because it overwrote itself while running. List those folders.
 # Only an exact plexorcist-X.Y.Z name counts (not plexorcist-1.4.0-backup), and anything
-# that looks used is skipped: a .venv, a log, a report, a configured plexorcist.ini
-# (release templates hold a <placeholder> token) or a git checkout or worktree.
+# that looks used is skipped: a .venv, a log, a report, a config.yaml, a configured
+# plexorcist.ini (release templates hold a <placeholder> token) or a git checkout or worktree.
 leftover_folders() {
   local dir
   for dir in "$(dirname "$INSTALL_DIR")"/plexorcist-*; do
     [[ "$(basename "$dir")" =~ ^plexorcist-[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     [[ -d "$dir" && -f "$dir/plexorcist.py" && "$dir" != "$INSTALL_DIR" ]] || continue
     [[ -e "$dir/.venv" || -e "$dir/.git" || -e "$dir/plexorcist.log" || -e "$dir/plexorcist_report.csv" ]] && continue
-    token_is_set "$dir" && continue
+    [[ -e "$dir/config.yaml" ]] && continue
+    ini_token_is_set "$dir" && continue
     printf '%s\n' "$dir"
   done
   return 0
 }
 
+# Files and folders of older versions that no longer exist
+OLD_FILES=(utils test_plexorcist.py plexorcist_utils plexorcist.example.ini
+  tests/test_plexorcist.py tests/test_utils.py)
+
 # An update that didn't finish: no working .venv, or files from older versions still
 # there. Leftover folders don't count: removing them is optional, and a user may keep them.
 unfinished_update() {
-  ! "$INSTALL_DIR/.venv/bin/python" -c 'import requests, xmltodict' >/dev/null 2>&1 ||
-    [[ -e "$INSTALL_DIR/utils" || -e "$INSTALL_DIR/test_plexorcist.py" ]]
+  local old
+  "$INSTALL_DIR/.venv/bin/python" -c 'import requests, yaml' >/dev/null 2>&1 || return 0
+  for old in "${OLD_FILES[@]}"; do
+    [[ -e "$INSTALL_DIR/$old" ]] && return 0
+  done
+  return 1
 }
 
 remove_old_files() {
-  local dir
-  # Files from older versions that no longer exist
-  rm -rf "$INSTALL_DIR/utils" "$INSTALL_DIR/test_plexorcist.py"
+  local dir old
+  for old in "${OLD_FILES[@]}"; do rm -rf "${INSTALL_DIR:?}/$old"; done
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     if ask "Remove $dir, left over from an earlier update?" y; then
@@ -287,31 +295,64 @@ remove_old_files() {
   done <<<"$(leftover_folders)"
 }
 
-# token_is_set [folder]: does that install's plexorcist.ini hold a real token?
-token_is_set() {
-  local ini="${1:-$INSTALL_DIR}/plexorcist.ini"
+# ini_token_is_set folder: does that 1.x install's plexorcist.ini hold a real token?
+ini_token_is_set() {
+  local ini="$1/plexorcist.ini"
   [[ -f "$ini" ]] && grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*[^<[:space:]]' "$ini"
 }
 
+can_prompt() { [[ "$INTERACTIVE" == 1 && "$ASSUME_YES" == 0 ]]; }
+
+# Run plexorcist.py; it reads the terminal when there is one, so the wizard can ask
 run_plexorcist() {
   if [[ "$INTERACTIVE" == 1 ]]; then
-    "$INSTALL_DIR/.venv/bin/python" "$INSTALL_DIR/plexorcist.py" "$@" <&3 || true
+    "$INSTALL_DIR/.venv/bin/python" "$INSTALL_DIR/plexorcist.py" "$@" <&3
   else
-    "$INSTALL_DIR/.venv/bin/python" "$INSTALL_DIR/plexorcist.py" "$@" || true
+    "$INSTALL_DIR/.venv/bin/python" "$INSTALL_DIR/plexorcist.py" "$@" </dev/null
   fi
 }
 
-offer_config_and_dry_run() {
-  if ! token_is_set; then
-    if ask "Your Plex token isn't set yet. Run the configuration wizard now?" y && [[ "$INTERACTIVE" == 1 ]]; then
-      run_plexorcist --config
-    else
-      note "Configure later with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config"
+# Make sure Plexorcist is set up and can reach the media server. 'plexorcist.py --check'
+# exits 0 when it can, 1 when the server can't be reached, and 2 when the config is
+# missing or incomplete; it also converts a 1.x plexorcist.ini to config.yaml.
+# Sets CONFIG_STATUS to that exit code.
+setup_config() {
+  CONFIG_STATUS=2
+  if [[ -f "$INSTALL_DIR/config.yaml" || -f "$INSTALL_DIR/plexorcist.ini" ]]; then
+    note "Checking your settings and the connection to your media server…"
+    CONFIG_STATUS=0; run_plexorcist --check || CONFIG_STATUS=$?
+  fi
+
+  if [[ "$CONFIG_STATUS" == 2 ]]; then
+    if can_prompt && ask "Set up Plexorcist now? It takes about a minute." y; then
+      note "You'll pick Plex or Emby, sign in, and choose the libraries to clean."
+      if run_plexorcist --config; then
+        CONFIG_STATUS=0; run_plexorcist --check || CONFIG_STATUS=$?
+      fi
     fi
   fi
-  if token_is_set && ask "Preview what would be deleted (dry run, deletes nothing)?" y; then
+
+  if [[ ! -f "$INSTALL_DIR/config.yaml" ]]; then
+    (umask 077; cp "$INSTALL_DIR/config.example.yaml" "$INSTALL_DIR/config.yaml")
+    ok "Created config.yaml from the example (readable only by you)"
+  fi
+  chmod 600 "$INSTALL_DIR/config.yaml"
+
+  case "$CONFIG_STATUS" in
+    0) ok "Plexorcist is set up and connected." ;;
+    1) warn "Plexorcist can't reach your media server, or a library is missing (see above)."
+       note "Fix it with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config" ;;
+    *) warn "Plexorcist isn't set up yet. Nothing will be deleted until it is."
+       note "Set it up with: $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/plexorcist.py --config"
+       note "or edit $INSTALL_DIR/config.yaml by hand." ;;
+  esac
+}
+
+offer_dry_run() {
+  [[ "$CONFIG_STATUS" == 0 ]] || return 0
+  if ask "Preview what would be deleted? (a dry run: nothing is deleted)" y; then
     title "Dry run"
-    run_plexorcist --dry-run
+    run_plexorcist --dry-run || true
   fi
 }
 
@@ -423,14 +464,9 @@ cmd_install() {
   run_step "Installing dependencies into .venv" install_deps
   chmod +x "$INSTALL_DIR/plexorcist.py" "$INSTALL_DIR/plexorcist.sh"
 
-  if [[ ! -f "$INSTALL_DIR/plexorcist.ini" ]]; then
-    cp "$INSTALL_DIR/plexorcist.example.ini" "$INSTALL_DIR/plexorcist.ini"
-    chmod 600 "$INSTALL_DIR/plexorcist.ini"
-    ok "Created plexorcist.ini from the example (readable only by you)"
-  fi
-
   title "Set up"
-  offer_config_and_dry_run
+  setup_config
+  offer_dry_run
   offer_cron
   finish "Plexorcist v$TARGET_VERSION is installed!"
 }
@@ -447,7 +483,7 @@ cmd_update() {
     printf '\n  %s✔ You already have v%s.%s\n' "$GREEN" "$installed" "$RESET"
     if unfinished_update; then
       warn "But the last update didn't finish: dependencies or cleanup are missing."
-      ask "Finish it now? Nothing is downloaded, and your plexorcist.ini is untouched." y ||
+      ask "Finish it now? Nothing is downloaded, and your settings are untouched." y ||
         die "Nothing was changed."
       finish_update "Finished the update to v$installed!"
       return
@@ -469,12 +505,13 @@ cmd_update() {
 
   local source="$WORK_DIR/plexorcist-$TARGET_VERSION"
   # Never ship a config, log or report over the user's own
-  rm -f "$source/plexorcist.ini" "$source/plexorcist.log" "$source/plexorcist_report.csv"
+  rm -f "$source/config.yaml" "$source/plexorcist.ini" "$source/plexorcist.log" \
+    "$source/report.csv" "$source/plexorcist_report.csv"
 
   backup="$INSTALL_DIR/.backup-v$installed.tar.gz"
   run_step "Backing up v$installed to $(basename "$backup")" make_backup "$backup"
   cp -R "$source"/. "$INSTALL_DIR/"
-  ok "Updated the files (your plexorcist.ini, logs and reports are untouched)"
+  ok "Updated the files (your settings, logs and reports are untouched)"
   note "Something wrong? Restore the old version with: tar -xzf $backup -C $INSTALL_DIR"
   finish_update "Updated from v$installed to v$TARGET_VERSION!"
 }
@@ -485,6 +522,8 @@ finish_update() {
   remove_old_files
   chmod +x "$INSTALL_DIR/plexorcist.py" "$INSTALL_DIR/plexorcist.sh"
   if [[ -f "$INSTALL_DIR/plexorcist.ini" ]]; then chmod 600 "$INSTALL_DIR/plexorcist.ini"; fi
+  title "Settings"
+  setup_config
   offer_cron
   finish "$1"
 }
@@ -493,7 +532,8 @@ finish() {
   box "$1" "" \
     "cd $INSTALL_DIR" \
     "" \
-    "Configure   .venv/bin/python plexorcist.py --config" \
+    "Settings    config.yaml (or: .venv/bin/python plexorcist.py --config)" \
+    "Check       .venv/bin/python plexorcist.py --check" \
     "Preview     .venv/bin/python plexorcist.py --dry-run" \
     "Run         .venv/bin/python plexorcist.py" \
     "Update      ./plexorcist.sh --update" \

@@ -57,15 +57,17 @@ fi
 
 echo "Release archive (what the installer downloads)"
 FILES=$(git ls-files)
-for required in plexorcist.py plexorcist.sh requirements.txt plexorcist.example.ini CHANGELOG.md plexorcist_utils/utils.py; do
+for required in plexorcist.py plexorcist.sh requirements.txt config.example.yaml CHANGELOG.md exorcist/engine.py exorcist/providers/plex.py exorcist/providers/emby.py; do
   grep -qx "$required" <<<"$FILES" && ok "contains $required" || bad "missing $required"
 done
-grep -qx "plexorcist.ini" <<<"$FILES" && bad "plexorcist.ini is tracked: updates would overwrite users' configs" || ok "plexorcist.ini not tracked"
+for private in config.yaml plexorcist.ini; do
+  grep -qx "$private" <<<"$FILES" && bad "$private is tracked: updates would overwrite users' configs" || ok "$private not tracked"
+done
 
 echo "Checks"
 PY=${PYTHON:-python3}
 [[ -z "${PYTHON:-}" && -x .venv/bin/python ]] && PY=.venv/bin/python
-if "$PY" -c "import requests, xmltodict" 2>/dev/null; then
+if "$PY" -c "import requests, yaml" 2>/dev/null; then
   "$PY" -m unittest discover -q >"${TMPDIR:-/tmp}"/plexorcist-preflight-tests.log 2>&1 \
     && ok "unit tests pass" || bad "unit tests fail (see ${TMPDIR:-/tmp}/plexorcist-preflight-tests.log)"
   if "$PY" -m pylint --version >/dev/null 2>&1; then
@@ -76,7 +78,7 @@ if "$PY" -c "import requests, xmltodict" 2>/dev/null; then
     info "pylint not installed for $PY, skipped (CI still enforces it)"
   fi
 else
-  bad "requests/xmltodict not importable by $PY (create .venv and pip install -r requirements.txt)"
+  bad "requests/yaml not importable by $PY (create .venv and pip install -r requirements.txt)"
 fi
 bash -n plexorcist.sh && ok "plexorcist.sh syntax" || bad "plexorcist.sh has syntax errors"
 if command -v shellcheck >/dev/null; then
